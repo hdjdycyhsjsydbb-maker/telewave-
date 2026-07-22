@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react"
 import { Plus, Trash2, MessageSquarePlus, Hash, Sparkles, Zap } from "lucide-react"
 import { addWelcomeRule, addKeywordRule, toggleRule, deleteRule } from "@/app/actions/rules"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card } from "@/components/ui/card"
 import { Switch } from "@/components/ui/switch"
@@ -50,9 +50,9 @@ export function AutomationClient({
         <p className="text-sm text-muted-foreground text-pretty">
           还没有连接机器人。请先到「频道与群组」页面连接机器人并绑定群组，再回来配置自动化规则。
         </p>
-        <Button asChild variant="outline">
-          <a href="/channels">去连接机器人</a>
-        </Button>
+        <a href="/channels" className={buttonVariants({ variant: "outline" })}>
+          去连接机器人
+        </a>
       </Card>
     )
   }
