@@ -20,6 +20,9 @@ export const auth = betterAuth({
     ...(process.env.VERCEL_PROJECT_PRODUCTION_URL
       ? [`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`]
       : []),
+    // v0 preview iframe is served from a rotating *.vercel.run sandbox origin.
+    "https://*.vercel.run",
+    "https://*.vusercontent.net",
   ],
   session: {
     expiresIn: 60 * 60 * 24 * 7, // 7 days

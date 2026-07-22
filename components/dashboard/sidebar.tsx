@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { usePathname } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import {
   LayoutDashboard,
   Sparkles,
@@ -12,8 +12,8 @@ import {
   ChartColumn,
   Send,
   LogOut,
-  Settings,
 } from "lucide-react"
+import { authClient } from "@/lib/auth-client"
 import { cn } from "@/lib/utils"
 
 const navGroups = [
@@ -39,8 +39,18 @@ const navGroups = [
   },
 ]
 
-export function Sidebar() {
+export function Sidebar({ user }: { user?: { name: string; email: string } }) {
   const pathname = usePathname()
+  const router = useRouter()
+
+  async function handleSignOut() {
+    await authClient.signOut()
+    router.push("/sign-in")
+    router.refresh()
+  }
+
+  const displayName = user?.name || "运营者"
+  const initial = displayName.trim().charAt(0) || "运"
 
   return (
     <aside className="flex h-full w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar">
@@ -88,23 +98,17 @@ export function Sidebar() {
 
       <div className="border-t border-sidebar-border p-3">
         <div className="flex items-center gap-3 rounded-lg px-3 py-2">
-          <div className="flex size-9 items-center justify-center rounded-full bg-accent text-sm font-semibold text-accent-foreground">
-            运
+          <div className="flex size-9 items-center justify-center rounded-full bg-accent text-sm font-semibold uppercase text-accent-foreground">
+            {initial}
           </div>
           <div className="flex min-w-0 flex-1 flex-col leading-tight">
-            <span className="truncate text-sm font-medium text-sidebar-foreground">运营者</span>
-            <span className="truncate text-xs text-muted-foreground">Pro 工作台</span>
+            <span className="truncate text-sm font-medium text-sidebar-foreground">{displayName}</span>
+            <span className="truncate text-xs text-muted-foreground">{user?.email || "Pro 工作台"}</span>
           </div>
-          <button
-            type="button"
-            className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-            aria-label="设置"
-          >
-            <Settings className="size-4" />
-          </button>
         </div>
         <button
           type="button"
+          onClick={handleSignOut}
           className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
         >
           <LogOut className="size-4.5" />
