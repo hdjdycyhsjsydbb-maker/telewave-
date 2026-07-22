@@ -156,3 +156,15 @@ export const events = pgTable('events', {
   detail: text('detail'),
   createdAt: timestamp('createdAt').notNull().defaultNow(),
 })
+
+// Reusable content templates for the evergreen content pool.
+export const templates = pgTable('templates', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  title: text('title').notNull(),
+  content: text('content').notNull(),
+  category: text('category').notNull().default('其他'),
+  usedCount: integer('usedCount').notNull().default(0),
+  lastUsedAt: timestamp('lastUsedAt'),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+})
