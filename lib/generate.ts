@@ -1,6 +1,7 @@
-import { generateText, generateImage } from "ai"
+import { generateText } from "ai"
 import { put } from "@vercel/blob"
-import { atlas, TEXT_MODEL, IMAGE_MODEL, extractJson } from "@/lib/ai"
+import { atlas, TEXT_MODEL, extractJson } from "@/lib/ai"
+import { zenGenerateImage } from "@/lib/zencreator"
 
 export type ContentMode = "text" | "text_image" | "text_video" | "image_video"
 
@@ -60,28 +61,43 @@ export async function generateCaption(agent: AgentContext, topic: string): Promi
   return text.trim()
 }
 
+/** Turn a (possibly Chinese) topic into a concise English image prompt.
+ * Image models produce noticeably better results from English prompts. */
+async function buildImagePrompt(agent: AgentContext, topic: string): Promise<string> {
+  try {
+    const { text } = await generateText({
+      model: atlas(TEXT_MODEL),
+      prompt: `Write a single concise English image-generation prompt (one line, <60 words) for a social media post illustration.
+Account persona: ${agent.persona}
+Post topic: ${topic}
+Requirements: describe subject, style, composition, lighting. Clean, modern, eye-catching. No text or letters in the image. Output ONLY the prompt, no quotes or explanation.`,
+    })
+    const line = text.trim().replace(/^["']|["']$/g, "")
+    if (line) return line
+  } catch {
+    // fall through to a safe default
+  }
+  return `Clean modern social media illustration about "${topic}", eye-catching, professional, no text overlay.`
+}
+
 /**
- * Generate an image for a topic and upload it to the (private) Blob store.
- * Returns the blob pathname, which is served in-app via /api/media and sent to
- * Telegram as raw bytes (Telegram cannot authenticate against a private store).
- *
- * Uses gpt-image-2 via AtlasCloud's standard /images/generations endpoint
- * (verified working; the Gemini image models 500 on AtlasCloud).
+ * Generate an image for a topic via ZenCreator (GENERAL_SFW model) and upload it
+ * to the (private) Blob store. Returns the blob pathname, which is served in-app
+ * via /api/media and sent to Telegram as raw bytes (Telegram cannot authenticate
+ * against a private store).
  */
 export async function generatePostImage(agent: AgentContext, topic: string): Promise<string> {
-  const { image } = await generateImage({
-    model: atlas.imageModel(IMAGE_MODEL),
-    prompt: `High-quality social media illustration for a post.
-Account persona: ${agent.persona}
-Topic: ${topic}
-Style: clean, modern, eye-catching, no text overlay, suitable as a Telegram channel post image.`,
+  const prompt = await buildImagePrompt(agent, topic)
+  const { bytes, contentType } = await zenGenerateImage(prompt, {
+    ratio: "16:9",
+    negativePrompt: "text, watermark, logo, letters, low quality, blurry, distorted",
   })
 
-  const buffer = Buffer.from(image.base64, "base64")
+  const ext = contentType.includes("jpeg") || contentType.includes("jpg") ? "jpg" : "png"
   const blob = await put(
-    `agent-posts/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`,
-    buffer,
-    { access: "private", contentType: image.mediaType ?? "image/png" },
+    `agent-posts/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`,
+    Buffer.from(bytes),
+    { access: "private", contentType },
   )
   // Store the pathname (not the URL) — private blob URLs are not directly usable.
   return blob.pathname

@@ -9,10 +9,8 @@ export const atlas = createOpenAICompatible({
 })
 
 // Default text model used across the app.
+// (Image generation is handled separately by ZenCreator — see lib/zencreator.ts.)
 export const TEXT_MODEL = "xai/grok-4.5"
-// Image model. Uses the standard /images/generations endpoint on AtlasCloud.
-// NOTE: the Gemini image models 500 on AtlasCloud; gpt-image-2 works reliably.
-export const IMAGE_MODEL = "openai/gpt-image-2"
 
 export function hasAtlasKey() {
   return Boolean(process.env.ATLASCLOUD_API_KEY)
