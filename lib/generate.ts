@@ -1,4 +1,4 @@
-import { generateText, generateImage } from "ai"
+import { generateText, experimental_generateImage as generateImage } from "ai"
 import { put } from "@vercel/blob"
 import { atlas, TEXT_MODEL, IMAGE_MODEL, extractJson } from "@/lib/ai"
 
@@ -60,7 +60,12 @@ export async function generateCaption(agent: AgentContext, topic: string): Promi
   return text.trim()
 }
 
-/** Generate an image for a topic, upload to Blob, return the public URL. */
+/**
+ * Generate an image for a topic and upload it to Blob, returning the public URL.
+ *
+ * Uses gpt-image-2 via AtlasCloud's standard /images/generations endpoint
+ * (verified working; the Gemini image models 500 on AtlasCloud).
+ */
 export async function generatePostImage(agent: AgentContext, topic: string): Promise<string> {
   const { image } = await generateImage({
     model: atlas.imageModel(IMAGE_MODEL),
@@ -69,11 +74,12 @@ Account persona: ${agent.persona}
 Topic: ${topic}
 Style: clean, modern, eye-catching, no text overlay, suitable as a Telegram channel post image.`,
   })
-  // Upload base64 image to Blob for persistence + delivery to Telegram.
+
   const buffer = Buffer.from(image.base64, "base64")
-  const blob = await put(`agent-posts/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`, buffer, {
-    access: "public",
-    contentType: image.mediaType ?? "image/png",
-  })
+  const blob = await put(
+    `agent-posts/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`,
+    buffer,
+    { access: "public", contentType: image.mediaType ?? "image/png" },
+  )
   return blob.url
 }

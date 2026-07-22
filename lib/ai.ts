@@ -10,8 +10,9 @@ export const atlas = createOpenAICompatible({
 
 // Default text model used across the app.
 export const TEXT_MODEL = "xai/grok-4.5"
-// Image model (returns base64 image data).
-export const IMAGE_MODEL = "google/gemini-2.5-flash-image"
+// Image model. Uses the standard /images/generations endpoint on AtlasCloud.
+// NOTE: the Gemini image models 500 on AtlasCloud; gpt-image-2 works reliably.
+export const IMAGE_MODEL = "openai/gpt-image-2"
 
 export function hasAtlasKey() {
   return Boolean(process.env.ATLASCLOUD_API_KEY)
