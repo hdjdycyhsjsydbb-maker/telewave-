@@ -92,10 +92,9 @@ export async function generateDraft(draftId: number) {
     return { ok: true as const }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    console.log("[v0] generateDraft error:", msg, err instanceof Error ? err.stack : "")
-    await db.update(drafts).set({ status: "failed", error: msg.slice(0, 300) }).where(eq(drafts.id, draftId))
+    await db.update(drafts).set({ status: "failed", error: friendlyAiError(msg) }).where(eq(drafts.id, draftId))
     revalidatePath("/agent")
-    return { ok: false as const, error: msg.slice(0, 300) }
+    return { ok: false as const, error: friendlyAiError(msg) }
   }
 }
 
