@@ -1,22 +1,18 @@
 "use server"
 
 import { and, desc, eq } from "drizzle-orm"
-import { headers } from "next/headers"
 import { revalidatePath } from "next/cache"
 import { randomBytes } from "crypto"
-import { auth } from "@/lib/auth"
 import { db } from "@/lib/db"
 import { bots, chats, events } from "@/lib/db/schema"
+import { OWNER_ID } from "@/lib/gate"
 import { getMe, getChat, getChatMemberCount, setWebhook, deleteWebhook } from "@/lib/telegram"
 
 async function getUserId() {
-  const session = await auth.api.getSession({ headers: await headers() })
-  if (!session?.user) throw new Error("Unauthorized")
-  return session.user.id
+  return OWNER_ID
 }
 
 function baseUrl() {
-  if (process.env.BETTER_AUTH_URL) return process.env.BETTER_AUTH_URL
   if (process.env.VERCEL_PROJECT_PRODUCTION_URL) return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
   if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`
   return process.env.V0_RUNTIME_URL || ""

@@ -1,16 +1,13 @@
 "use server"
 
 import { and, desc, eq } from "drizzle-orm"
-import { headers } from "next/headers"
 import { revalidatePath } from "next/cache"
-import { auth } from "@/lib/auth"
 import { db } from "@/lib/db"
 import { rules, events } from "@/lib/db/schema"
+import { OWNER_ID } from "@/lib/gate"
 
 async function getUserId() {
-  const session = await auth.api.getSession({ headers: await headers() })
-  if (!session?.user) throw new Error("Unauthorized")
-  return session.user.id
+  return OWNER_ID
 }
 
 export async function getRules() {

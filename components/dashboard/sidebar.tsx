@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { usePathname, useRouter } from "next/navigation"
+import { usePathname } from "next/navigation"
 import {
   LayoutDashboard,
   Sparkles,
@@ -13,7 +13,7 @@ import {
   Send,
   LogOut,
 } from "lucide-react"
-import { authClient } from "@/lib/auth-client"
+import { logoutAction } from "@/app/actions/gate"
 import { cn } from "@/lib/utils"
 
 const navGroups = [
@@ -39,18 +39,8 @@ const navGroups = [
   },
 ]
 
-export function Sidebar({ user }: { user?: { name: string; email: string } }) {
+export function Sidebar() {
   const pathname = usePathname()
-  const router = useRouter()
-
-  async function handleSignOut() {
-    await authClient.signOut()
-    router.push("/sign-in")
-    router.refresh()
-  }
-
-  const displayName = user?.name || "运营者"
-  const initial = displayName.trim().charAt(0) || "运"
 
   return (
     <aside className="flex h-full w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar">
@@ -98,22 +88,23 @@ export function Sidebar({ user }: { user?: { name: string; email: string } }) {
 
       <div className="border-t border-sidebar-border p-3">
         <div className="flex items-center gap-3 rounded-lg px-3 py-2">
-          <div className="flex size-9 items-center justify-center rounded-full bg-accent text-sm font-semibold uppercase text-accent-foreground">
-            {initial}
+          <div className="flex size-9 items-center justify-center rounded-full bg-accent text-sm font-semibold text-accent-foreground">
+            运
           </div>
           <div className="flex min-w-0 flex-1 flex-col leading-tight">
-            <span className="truncate text-sm font-medium text-sidebar-foreground">{displayName}</span>
-            <span className="truncate text-xs text-muted-foreground">{user?.email || "Pro 工作台"}</span>
+            <span className="truncate text-sm font-medium text-sidebar-foreground">运营者</span>
+            <span className="truncate text-xs text-muted-foreground">私人工作台</span>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={handleSignOut}
-          className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-        >
-          <LogOut className="size-4.5" />
-          退出登录
-        </button>
+        <form action={logoutAction}>
+          <button
+            type="submit"
+            className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+          >
+            <LogOut className="size-4.5" />
+            退出登录
+          </button>
+        </form>
       </div>
     </aside>
   )

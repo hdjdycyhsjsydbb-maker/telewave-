@@ -2,17 +2,11 @@ import type { ReactNode } from "react"
 import { Sidebar } from "@/components/dashboard/sidebar"
 import { Topbar } from "@/components/dashboard/topbar"
 
-export function DashboardShell({
-  children,
-  user,
-}: {
-  children: ReactNode
-  user?: { name: string; email: string }
-}) {
+export function DashboardShell({ children }: { children: ReactNode }) {
   return (
     <div className="flex h-screen overflow-hidden bg-background">
       <div className="hidden lg:block">
-        <Sidebar user={user} />
+        <Sidebar />
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar />

@@ -1,6 +1,5 @@
 import { redirect } from "next/navigation"
-import { headers } from "next/headers"
-import { auth } from "@/lib/auth"
+import { isAuthed } from "@/lib/gate"
 import { DashboardShell } from "@/components/dashboard/shell"
 
 export default async function AppLayout({
@@ -8,9 +7,6 @@ export default async function AppLayout({
 }: {
   children: React.ReactNode
 }) {
-  const session = await auth.api.getSession({ headers: await headers() })
-  if (!session?.user) redirect("/sign-in")
-  return (
-    <DashboardShell user={{ name: session.user.name, email: session.user.email }}>{children}</DashboardShell>
-  )
+  if (!(await isAuthed())) redirect("/login")
+  return <DashboardShell>{children}</DashboardShell>
 }
