@@ -204,6 +204,23 @@ export const drafts = pgTable('drafts', {
   createdAt: timestamp('createdAt').notNull().defaultNow(),
 })
 
+// Content the bot observes in a channel/group (channel_post + group messages).
+// Used to analyze the channel's existing style and reverse-feed the AI agent.
+// NOTE: the Bot API cannot fetch history, so this only holds content seen after
+// the bot was added as admin.
+export const channelPosts = pgTable('channel_posts', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  botId: integer('botId').notNull(),
+  chatId: bigint('chatId', { mode: 'number' }).notNull(),
+  chatTitle: text('chatTitle'),
+  content: text('content').notNull(),
+  messageId: bigint('messageId', { mode: 'number' }),
+  source: text('source').notNull().default('channel_post'), // 'channel_post' | 'message'
+  postedAt: timestamp('postedAt').notNull().defaultNow(),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+})
+
 // Reusable content templates for the evergreen content pool.
 export const templates = pgTable('templates', {
   id: serial('id').primaryKey(),

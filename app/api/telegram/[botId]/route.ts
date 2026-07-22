@@ -1,8 +1,30 @@
 import { NextResponse } from "next/server"
 import { and, eq, isNull, or, sql } from "drizzle-orm"
 import { db } from "@/lib/db"
-import { bots, rules, events, members } from "@/lib/db/schema"
+import { bots, rules, events, members, channelPosts } from "@/lib/db/schema"
 import { sendMessage, renderTemplate } from "@/lib/telegram"
+
+// Store a piece of observed channel/group content for later AI analysis.
+async function recordContent(
+  bot: typeof bots.$inferSelect,
+  chat: { id: number; title?: string },
+  text: string,
+  messageId: number | undefined,
+  source: "channel_post" | "message",
+) {
+  const trimmed = text.trim()
+  // Skip commands and trivially short messages — they add noise to analysis.
+  if (trimmed.length < 8 || trimmed.startsWith("/")) return
+  await db.insert(channelPosts).values({
+    userId: bot.userId,
+    botId: bot.id,
+    chatId: chat.id,
+    chatTitle: chat.title ?? null,
+    content: trimmed.slice(0, 4000),
+    messageId: messageId ?? null,
+    source,
+  })
+}
 
 // Upsert an observed member (seen via join or message) into the members table.
 async function recordMember(
@@ -69,16 +91,30 @@ export async function POST(req: Request, { params }: { params: Promise<{ botId: 
 }
 
 type TelegramUser = { id?: number; first_name?: string; username?: string; is_bot?: boolean }
+type TelegramMessage = {
+  message_id?: number
+  chat: { id: number; title?: string }
+  text?: string
+  caption?: string
+  from?: TelegramUser
+  new_chat_members?: TelegramUser[]
+}
 type TelegramUpdate = {
-  message?: {
-    chat: { id: number; title?: string }
-    text?: string
-    from?: TelegramUser
-    new_chat_members?: TelegramUser[]
-  }
+  message?: TelegramMessage
+  // Channels deliver posts as `channel_post` (and edits as `edited_channel_post`).
+  channel_post?: TelegramMessage
 }
 
 async function handleUpdate(bot: typeof bots.$inferSelect, update: TelegramUpdate) {
+  // Channel posts: the account owner publishes to the channel; capture the
+  // content so the AI agent can learn the channel's existing style.
+  if (update.channel_post) {
+    const cp = update.channel_post
+    const body = cp.text ?? cp.caption
+    if (body) await recordContent(bot, cp.chat, body, cp.message_id, "channel_post")
+    return
+  }
+
   const msg = update.message
   if (!msg) return
   const chatId = msg.chat.id
@@ -121,9 +157,10 @@ async function handleUpdate(bot: typeof bots.$inferSelect, update: TelegramUpdat
     return
   }
 
-  // 2) Text message -> record sender + check keyword rules.
+  // 2) Text message -> record sender + content + check keyword rules.
   if (msg.text) {
     await recordMember(bot, chatId, msg.from, true)
+    await recordContent(bot, msg.chat, msg.text, msg.message_id, "message")
     const lower = msg.text.toLowerCase()
     const keywordRules = await db
       .select()

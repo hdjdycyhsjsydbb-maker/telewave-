@@ -1,10 +1,14 @@
 "use server"
 
-import { and, desc, eq } from "drizzle-orm"
+import { and, desc, eq, sql } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
+import { generateText } from "ai"
 import { db } from "@/lib/db"
-import { agents, drafts, bots, chats } from "@/lib/db/schema"
+import { agents, drafts, bots, chats, channelPosts } from "@/lib/db/schema"
 import { OWNER_ID } from "@/lib/gate"
+import { atlas, TEXT_MODEL, extractJson } from "@/lib/ai"
+
+const ALLOWED_TONES = ["专业友好", "轻松活泼", "权威严谨", "幽默风趣", "温暖亲和", "简洁犀利"]
 
 async function getUserId() {
   return OWNER_ID
@@ -99,4 +103,105 @@ export async function setAutopilot(enabled: boolean) {
   await db.update(agents).set({ autopilot: enabled }).where(eq(agents.userId, userId))
   revalidatePath("/agent")
   return { ok: true as const }
+}
+
+/** How much channel content has been captured, grouped by chat. Drives the
+ * "analyze channel" UI (which chats have enough material to analyze). */
+export async function getContentStats() {
+  const userId = await getUserId()
+  const rows = await db
+    .select({
+      chatId: channelPosts.chatId,
+      chatTitle: channelPosts.chatTitle,
+      count: sql<number>`count(*)::int`,
+    })
+    .from(channelPosts)
+    .where(eq(channelPosts.userId, userId))
+    .groupBy(channelPosts.chatId, channelPosts.chatTitle)
+    .orderBy(desc(sql`count(*)`))
+  return rows
+}
+
+export type ChannelAnalysis = {
+  persona: string
+  tone: string
+  topics: string
+  summary: string
+  sampleCount: number
+}
+
+/**
+ * Analyze recently captured channel/group content and reverse-engineer a
+ * suggested AI-employee setup (persona, tone, topics). Returns suggestions the
+ * user can review and apply to the setup form.
+ */
+export async function analyzeChannel(chatId: number | null): Promise<
+  { ok: true; analysis: ChannelAnalysis } | { ok: false; error: string }
+> {
+  const userId = await getUserId()
+
+  const where = chatId != null
+    ? and(eq(channelPosts.userId, userId), eq(channelPosts.chatId, chatId))
+    : eq(channelPosts.userId, userId)
+
+  const posts = await db
+    .select({ content: channelPosts.content, title: channelPosts.chatTitle })
+    .from(channelPosts)
+    .where(where)
+    .orderBy(desc(channelPosts.postedAt))
+    .limit(60)
+
+  if (posts.length < 3) {
+    return {
+      ok: false,
+      error:
+        "捕获到的频道内容还太少（至少需要 3 条）。请确保机器人已作为管理员加入频道，之后在频道里发几条帖子，系统会自动收集后再来分析。",
+    }
+  }
+
+  const chatTitle = posts.find((p) => p.title)?.title ?? "该频道"
+  const corpus = posts
+    .map((p, i) => `${i + 1}. ${p.content.replace(/\s+/g, " ").slice(0, 300)}`)
+    .join("\n")
+
+  try {
+    const { text } = await generateText({
+      model: atlas(TEXT_MODEL),
+      prompt: `你是一个资深社媒运营分析师。下面是频道「${chatTitle}」最近的 ${posts.length} 条真实帖子内容。请分析其定位、受众、内容方向和语气风格，反向总结出一份可直接用于「AI 内容运营员工」的设定。
+
+帖子样本：
+${corpus}
+
+请只返回如下 JSON（不要额外说明）：
+{
+  "persona": "一段完整的人设与职责设定，说明这个账号是谁、面向什么受众、内容方向、目标与风格，可直接作为 AI 员工的人设，150-300字",
+  "tone": "从这些选项里选最贴切的一个：${ALLOWED_TONES.join("、")}",
+  "topics": "3-6 个高频/核心主题，用中文逗号分隔",
+  "summary": "一句话总结这个频道的内容特征（50字内）"
+}`,
+    })
+
+    const parsed = extractJson<{ persona?: string; tone?: string; topics?: string; summary?: string }>(text)
+    if (!parsed?.persona) {
+      return { ok: false, error: "分析失败：AI 未能返回有效结果，请稍后重试。" }
+    }
+
+    const tone = ALLOWED_TONES.includes(parsed.tone ?? "") ? (parsed.tone as string) : "专业友好"
+    return {
+      ok: true,
+      analysis: {
+        persona: parsed.persona.trim(),
+        tone,
+        topics: (parsed.topics ?? "").trim(),
+        summary: (parsed.summary ?? "").trim(),
+        sampleCount: posts.length,
+      },
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "分析失败"
+    if (/quota|credit|billing|insufficient|payment/i.test(msg)) {
+      return { ok: false, error: "AI 额度不足，请在账户中为 AI 服务充值后重试。" }
+    }
+    return { ok: false, error: "分析失败，请稍后重试。" }
+  }
 }

@@ -1,12 +1,17 @@
 import { PageHeader } from "@/components/dashboard/shell"
 import { AgentClient } from "@/components/agent/agent-client"
-import { getAgent, getTargets } from "@/app/actions/agent"
+import { getAgent, getTargets, getContentStats } from "@/app/actions/agent"
 import { getDrafts } from "@/app/actions/pipeline"
 
 export const dynamic = "force-dynamic"
 
 export default async function AgentPage() {
-  const [agent, targets, drafts] = await Promise.all([getAgent(), getTargets(), getDrafts()])
+  const [agent, targets, drafts, contentStats] = await Promise.all([
+    getAgent(),
+    getTargets(),
+    getDrafts(),
+    getContentStats(),
+  ])
 
   return (
     <div className="flex flex-col gap-6 p-6">
@@ -51,6 +56,11 @@ export default async function AgentPage() {
           error: d.error,
           publishedAt: d.publishedAt,
           createdAt: d.createdAt,
+        }))}
+        contentStats={contentStats.map((c) => ({
+          chatId: c.chatId,
+          chatTitle: c.chatTitle,
+          count: c.count,
         }))}
       />
     </div>

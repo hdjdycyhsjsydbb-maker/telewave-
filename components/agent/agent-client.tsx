@@ -17,6 +17,8 @@ import {
   Clock,
   AlertCircle,
   Zap,
+  Wand2,
+  ScanSearch,
 } from "lucide-react"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -31,7 +33,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { saveAgent, setAutopilot, type AgentInput } from "@/app/actions/agent"
+import { saveAgent, setAutopilot, analyzeChannel, type AgentInput } from "@/app/actions/agent"
 import { planBatch, generateDraft, publishDraft, deleteDraft, runAgentOnce } from "@/app/actions/pipeline"
 
 type Agent = {
@@ -52,6 +54,8 @@ type Agent = {
 }
 
 type Target = { chatId: number; title: string | null; username: string | null; type: string }
+
+type ContentStat = { chatId: number; chatTitle: string | null; count: number }
 
 type Draft = {
   id: number
@@ -78,10 +82,12 @@ export function AgentClient({
   agent,
   targets,
   drafts,
+  contentStats,
 }: {
   agent: Agent | null
   targets: Target[]
   drafts: Draft[]
+  contentStats: ContentStat[]
 }) {
   const router = useRouter()
   const [tab, setTab] = useState(agent ? "console" : "setup")
@@ -100,7 +106,12 @@ export function AgentClient({
       </TabsList>
 
       <TabsContent value="setup">
-        <SetupForm agent={agent} targets={targets} onSaved={() => { setTab("console"); router.refresh() }} />
+        <SetupForm
+          agent={agent}
+          targets={targets}
+          contentStats={contentStats}
+          onSaved={() => { setTab("console"); router.refresh() }}
+        />
       </TabsContent>
 
       <TabsContent value="console">
@@ -134,13 +145,147 @@ function EmptyConsole({ onGoSetup }: { onGoSetup: () => void }) {
   )
 }
 
+function AnalyzeCard({
+  contentStats,
+  onApply,
+}: {
+  contentStats: ContentStat[]
+  onApply: (a: { persona: string; tone: string; topics: string }) => void
+}) {
+  const total = contentStats.reduce((s, c) => s + c.count, 0)
+  const [target, setTarget] = useState<string>(
+    contentStats.length > 0 ? String(contentStats[0].chatId) : "all",
+  )
+  const [pending, start] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+  const [result, setResult] = useState<
+    { persona: string; tone: string; topics: string; summary: string; sampleCount: number } | null
+  >(null)
+  const [applied, setApplied] = useState(false)
+
+  function analyze() {
+    setError(null)
+    setResult(null)
+    setApplied(false)
+    start(async () => {
+      const res = await analyzeChannel(target === "all" ? null : Number(target))
+      if (!res.ok) {
+        setError(res.error)
+        return
+      }
+      setResult(res.analysis)
+    })
+  }
+
+  return (
+    <Card className="flex flex-col gap-4 border-primary/30 bg-primary/[0.03] p-6">
+      <div className="flex items-start gap-3">
+        <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+          <ScanSearch className="size-5" />
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <h3 className="text-base font-semibold text-foreground">从频道内容反向生成设定</h3>
+          <p className="text-sm text-muted-foreground">
+            AI 会分析机器人已捕获的频道帖子，自动总结出人设、语气和主题，一键填入下方设定。
+          </p>
+        </div>
+      </div>
+
+      {total === 0 ? (
+        <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
+          还没有捕获到频道内容。请把机器人设为频道管理员，之后在频道里发布几条帖子——系统会自动收集，再回来分析。
+          <span className="mt-1 block text-xs">（Telegram 限制：机器人无法读取加入前的历史消息。）</span>
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <div className="flex flex-1 flex-col gap-2">
+              <label className="text-sm font-medium text-foreground">选择分析来源</label>
+              <Select value={target} onValueChange={(v) => setTarget(v ?? "all")}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {contentStats.map((c) => (
+                    <SelectItem key={c.chatId} value={String(c.chatId)}>
+                      {(c.chatTitle ?? String(c.chatId)) + ` · ${c.count} 条`}
+                    </SelectItem>
+                  ))}
+                  {contentStats.length > 1 && (
+                    <SelectItem value="all">全部频道 · {total} 条</SelectItem>
+                  )}
+                </SelectContent>
+              </Select>
+            </div>
+            <Button onClick={analyze} disabled={pending}>
+              {pending ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <ScanSearch className="mr-1.5 size-4" />}
+              分析内容
+            </Button>
+          </div>
+
+          {error && (
+            <div className="flex items-start gap-2 rounded-lg bg-destructive/10 px-4 py-3 text-sm text-destructive">
+              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              {error}
+            </div>
+          )}
+
+          {result && (
+            <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="rounded-full bg-secondary px-2.5 py-0.5 text-muted-foreground">
+                  基于 {result.sampleCount} 条内容
+                </span>
+                <span className="rounded-full bg-secondary px-2.5 py-0.5 text-muted-foreground">
+                  语气：{result.tone}
+                </span>
+              </div>
+              {result.summary && <p className="text-sm text-muted-foreground">{result.summary}</p>}
+              <div className="flex flex-col gap-1">
+                <span className="text-xs font-medium text-foreground">推断人设</span>
+                <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/90">{result.persona}</p>
+              </div>
+              {result.topics && (
+                <div className="flex flex-col gap-1">
+                  <span className="text-xs font-medium text-foreground">核心主题</span>
+                  <p className="text-sm text-foreground/90">{result.topics}</p>
+                </div>
+              )}
+              <div className="flex items-center gap-3 border-t border-border pt-3">
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    onApply({ persona: result.persona, tone: result.tone, topics: result.topics })
+                    setApplied(true)
+                  }}
+                >
+                  <Wand2 className="mr-1.5 size-4" />
+                  应用到设定
+                </Button>
+                {applied && (
+                  <span className="flex items-center gap-1 text-sm text-chart-1">
+                    <CheckCircle2 className="size-4" />
+                    已填入下方，可继续微调后保存
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </Card>
+  )
+}
+
 function SetupForm({
   agent,
   targets,
+  contentStats,
   onSaved,
 }: {
   agent: Agent | null
   targets: Target[]
+  contentStats: ContentStat[]
   onSaved: () => void
 }) {
   const [name, setName] = useState(agent?.name ?? "")
@@ -158,6 +303,16 @@ function SetupForm({
 
   function toggleMode(m: string) {
     setModes((prev) => (prev.includes(m) ? prev.filter((x) => x !== m) : [...prev, m]))
+  }
+
+  function applyAnalysis(a: { persona: string; tone: string; topics: string }) {
+    setPersona(a.persona)
+    setTone(a.tone)
+    if (a.topics) setTopics(a.topics)
+    if (!name.trim()) {
+      const t = contentStats[0]?.chatTitle
+      if (t) setName(`${t} · AI 运营`)
+    }
   }
 
   function submit() {
@@ -195,6 +350,8 @@ function SetupForm({
 
   return (
     <div className="flex flex-col gap-5">
+      <AnalyzeCard contentStats={contentStats} onApply={applyAnalysis} />
+
       <Card className="flex flex-col gap-5 p-6">
         <div className="flex flex-col gap-2">
           <label className="text-sm font-medium text-foreground">员工名称</label>
