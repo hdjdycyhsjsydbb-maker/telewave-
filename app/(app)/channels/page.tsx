@@ -1,5 +1,6 @@
 import { PageHeader } from "@/components/dashboard/shell"
 import { ChannelsClient } from "@/components/channels/channels-client"
+import { MembersManager } from "@/components/channels/members-manager"
 import { getBots, getChatsForUser } from "@/app/actions/bots"
 
 export default async function ChannelsPage() {
@@ -28,6 +29,16 @@ export default async function ChannelsPage() {
           memberCount: c.memberCount,
         }))}
       />
+      <div className="mt-6">
+        <MembersManager
+          chats={chats.map((c) => ({
+            id: c.id,
+            title: c.title,
+            username: c.username,
+            chatId: c.chatId,
+          }))}
+        />
+      </div>
     </div>
   )
 }

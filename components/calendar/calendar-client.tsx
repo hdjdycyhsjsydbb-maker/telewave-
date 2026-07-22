@@ -143,7 +143,7 @@ export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts:
         scheduledAt: new Date(when).toISOString(),
       })
       if (!res.ok) {
-        setError(res.error)
+        setError(res.error ?? "创建排期失败")
         return
       }
       setContent("")
@@ -188,7 +188,7 @@ export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts:
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
                 <label className="mb-1.5 block text-sm font-medium">发布到</label>
-                <Select value={chatId} onValueChange={setChatId}>
+                <Select value={chatId} onValueChange={(v) => setChatId(v ?? "")}>
                   <SelectTrigger>
                     <SelectValue placeholder="选择频道/群" />
                   </SelectTrigger>

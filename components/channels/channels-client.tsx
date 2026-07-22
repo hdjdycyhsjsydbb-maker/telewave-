@@ -220,7 +220,11 @@ export function ChannelsClient({ bots, chats }: { bots: BotRow[]; chats: ChatRow
               </div>
               <button
                 type="button"
-                onClick={() => startTransition(() => removeChat(c.id))}
+                onClick={() =>
+                  startTransition(() => {
+                    void removeChat(c.id)
+                  })
+                }
                 className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
                 aria-label="解绑"
               >

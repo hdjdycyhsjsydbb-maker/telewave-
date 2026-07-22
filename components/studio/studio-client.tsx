@@ -88,7 +88,7 @@ export function StudioClient({ chats }: { chats: StudioChat[] }) {
     })
     setPublishing(false)
     if (!res.ok) {
-      setError(res.error)
+      setError(res.error ?? "发布失败")
       return
     }
     setNotice(schedule ? "已加入排期，到点将自动发布" : "已发布到频道")

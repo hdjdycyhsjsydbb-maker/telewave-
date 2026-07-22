@@ -57,6 +57,42 @@ export function deleteMessage(token: string, chatId: string | number, messageId:
   return call<boolean>(token, "deleteMessage", { chat_id: chatId, message_id: messageId })
 }
 
+/** Permanently ban (kick) a member from a chat. */
+export function banChatMember(token: string, chatId: string | number, userId: number) {
+  return call<boolean>(token, "banChatMember", { chat_id: chatId, user_id: userId })
+}
+
+/** Unban a member so they can rejoin. */
+export function unbanChatMember(token: string, chatId: string | number, userId: number) {
+  return call<boolean>(token, "unbanChatMember", { chat_id: chatId, user_id: userId, only_if_banned: true })
+}
+
+/** Mute a member by removing their send-message permissions. */
+export function muteChatMember(token: string, chatId: string | number, userId: number) {
+  return call<boolean>(token, "restrictChatMember", {
+    chat_id: chatId,
+    user_id: userId,
+    permissions: { can_send_messages: false },
+  })
+}
+
+/** Restore a member's default send permissions. */
+export function unmuteChatMember(token: string, chatId: string | number, userId: number) {
+  return call<boolean>(token, "restrictChatMember", {
+    chat_id: chatId,
+    user_id: userId,
+    permissions: {
+      can_send_messages: true,
+      can_send_audios: true,
+      can_send_documents: true,
+      can_send_photos: true,
+      can_send_videos: true,
+      can_send_other_messages: true,
+      can_add_web_page_previews: true,
+    },
+  })
+}
+
 export function setWebhook(token: string, url: string, secretToken: string) {
   return call<boolean>(token, "setWebhook", {
     url,

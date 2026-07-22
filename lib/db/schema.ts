@@ -129,6 +129,22 @@ export const posts = pgTable('posts', {
   createdAt: timestamp('createdAt').notNull().defaultNow(),
 })
 
+// Members observed by the bot (via new-member joins or messages). The Bot API
+// cannot enumerate all members, so this table only holds members the bot has seen.
+export const members = pgTable('members', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  botId: integer('botId').notNull(),
+  chatId: bigint('chatId', { mode: 'number' }).notNull(),
+  tgUserId: bigint('tgUserId', { mode: 'number' }).notNull(),
+  name: text('name'),
+  username: text('username'),
+  status: text('status').notNull().default('active'), // 'active' | 'muted' | 'banned'
+  messageCount: integer('messageCount').notNull().default(0),
+  lastSeen: timestamp('lastSeen').notNull().defaultNow(),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+})
+
 // Log of automation events (welcome sent, keyword matched) for the activity feed.
 export const events = pgTable('events', {
   id: serial('id').primaryKey(),

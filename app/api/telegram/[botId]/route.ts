@@ -1,8 +1,40 @@
 import { NextResponse } from "next/server"
-import { and, eq, isNull, or } from "drizzle-orm"
+import { and, eq, isNull, or, sql } from "drizzle-orm"
 import { db } from "@/lib/db"
-import { bots, rules, events } from "@/lib/db/schema"
+import { bots, rules, events, members } from "@/lib/db/schema"
 import { sendMessage, renderTemplate } from "@/lib/telegram"
+
+// Upsert an observed member (seen via join or message) into the members table.
+async function recordMember(
+  bot: typeof bots.$inferSelect,
+  chatId: number,
+  user: TelegramUser | undefined,
+  bumpMessage: boolean,
+) {
+  if (!user?.id || user.is_bot) return
+  const name = user.first_name ?? null
+  const username = user.username ?? null
+  await db
+    .insert(members)
+    .values({
+      userId: bot.userId,
+      botId: bot.id,
+      chatId,
+      tgUserId: user.id,
+      name,
+      username,
+      messageCount: bumpMessage ? 1 : 0,
+    })
+    .onConflictDoUpdate({
+      target: [members.userId, members.chatId, members.tgUserId],
+      set: {
+        name,
+        username,
+        lastSeen: new Date(),
+        ...(bumpMessage ? { messageCount: sql`${members.messageCount} + 1` } : {}),
+      },
+    })
+}
 
 // Telegram sends POST updates here. The path carries our bot row id, and the
 // secret token header verifies the request truly came from Telegram.
@@ -36,7 +68,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ botId: 
   return NextResponse.json({ ok: true })
 }
 
-type TelegramUser = { first_name?: string; username?: string }
+type TelegramUser = { id?: number; first_name?: string; username?: string; is_bot?: boolean }
 type TelegramUpdate = {
   message?: {
     chat: { id: number; title?: string }
@@ -67,6 +99,7 @@ async function handleUpdate(bot: typeof bots.$inferSelect, update: TelegramUpdat
       )
 
     for (const member of msg.new_chat_members) {
+      await recordMember(bot, chatId, member, false)
       for (const rule of welcomeRules) {
         const text = renderTemplate(rule.reply, {
           name: member.first_name,
@@ -88,8 +121,9 @@ async function handleUpdate(bot: typeof bots.$inferSelect, update: TelegramUpdat
     return
   }
 
-  // 2) Text message -> check keyword rules.
+  // 2) Text message -> record sender + check keyword rules.
   if (msg.text) {
+    await recordMember(bot, chatId, msg.from, true)
     const lower = msg.text.toLowerCase()
     const keywordRules = await db
       .select()

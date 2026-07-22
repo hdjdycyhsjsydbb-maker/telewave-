@@ -102,6 +102,7 @@ export async function getAnalytics(): Promise<Analytics> {
     keyword: "关键词回复",
     publish: "内容发布",
     bot_added: "机器人接入",
+    moderation: "成员管理",
     error: "错误",
   }
   const counts: Record<string, number> = {}
