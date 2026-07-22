@@ -111,6 +111,24 @@ export const rules = pgTable('rules', {
   createdAt: timestamp('createdAt').notNull().defaultNow(),
 })
 
+// Scheduled / published posts sent to a channel or group.
+export const posts = pgTable('posts', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  botId: integer('botId').notNull(),
+  chatId: bigint('chatId', { mode: 'number' }).notNull(),
+  chatTitle: text('chatTitle'),
+  content: text('content').notNull(),
+  // When to publish. Null means "send immediately".
+  scheduledAt: timestamp('scheduledAt'),
+  status: text('status').notNull().default('scheduled'), // 'scheduled' | 'sent' | 'failed'
+  sentAt: timestamp('sentAt'),
+  messageId: bigint('messageId', { mode: 'number' }),
+  views: integer('views').default(0),
+  error: text('error'),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+})
+
 // Log of automation events (welcome sent, keyword matched) for the activity feed.
 export const events = pgTable('events', {
   id: serial('id').primaryKey(),
