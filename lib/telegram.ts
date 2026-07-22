@@ -57,6 +57,38 @@ export function deleteMessage(token: string, chatId: string | number, messageId:
   return call<boolean>(token, "deleteMessage", { chat_id: chatId, message_id: messageId })
 }
 
+/** Send a photo by URL, with an optional caption. */
+export function sendPhoto(
+  token: string,
+  chatId: string | number,
+  photoUrl: string,
+  caption?: string,
+  extra?: Record<string, unknown>,
+) {
+  return call<{ message_id: number }>(token, "sendPhoto", {
+    chat_id: chatId,
+    photo: photoUrl,
+    ...(caption ? { caption } : {}),
+    ...extra,
+  })
+}
+
+/** Send a video by URL, with an optional caption. */
+export function sendVideo(
+  token: string,
+  chatId: string | number,
+  videoUrl: string,
+  caption?: string,
+  extra?: Record<string, unknown>,
+) {
+  return call<{ message_id: number }>(token, "sendVideo", {
+    chat_id: chatId,
+    video: videoUrl,
+    ...(caption ? { caption } : {}),
+    ...extra,
+  })
+}
+
 /** Permanently ban (kick) a member from a chat. */
 export function banChatMember(token: string, chatId: string | number, userId: number) {
   return call<boolean>(token, "banChatMember", { chat_id: chatId, user_id: userId })

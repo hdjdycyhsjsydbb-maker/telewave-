@@ -10,6 +10,8 @@ export const atlas = createOpenAICompatible({
 
 // Default text model used across the app.
 export const TEXT_MODEL = "xai/grok-4.5"
+// Image model (returns base64 image data).
+export const IMAGE_MODEL = "google/gemini-2.5-flash-image"
 
 export function hasAtlasKey() {
   return Boolean(process.env.ATLASCLOUD_API_KEY)

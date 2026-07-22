@@ -9,6 +9,7 @@ import {
   Layers,
   Radio,
   Bot,
+  BotMessageSquare,
   ChartColumn,
   Send,
   LogOut,
@@ -17,6 +18,10 @@ import { logoutAction } from "@/app/actions/gate"
 import { cn } from "@/lib/utils"
 
 const navGroups = [
+  {
+    label: "AI 员工",
+    items: [{ href: "/agent", label: "AI 员工", icon: BotMessageSquare }],
+  },
   {
     label: "内容运营",
     items: [

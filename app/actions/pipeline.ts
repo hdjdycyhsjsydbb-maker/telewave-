@@ -1,0 +1,216 @@
+"use server"
+
+import { and, desc, eq, inArray } from "drizzle-orm"
+import { revalidatePath } from "next/cache"
+import { db } from "@/lib/db"
+import { agents, drafts, bots, events } from "@/lib/db/schema"
+import { OWNER_ID } from "@/lib/gate"
+import { hasAtlasKey } from "@/lib/ai"
+import { planTopics, generateCaption, generatePostImage, type AgentContext } from "@/lib/generate"
+import { sendMessage, sendPhoto } from "@/lib/telegram"
+
+async function getUserId() {
+  return OWNER_ID
+}
+
+// Modes that require an image asset.
+const NEEDS_IMAGE = new Set(["text_image", "image_video"])
+// Video isn't supported by the current provider; these modes degrade gracefully.
+const NEEDS_VIDEO = new Set(["text_video", "image_video"])
+
+function ctx(a: typeof agents.$inferSelect): AgentContext {
+  return { name: a.name, persona: a.persona, tone: a.tone, topics: a.topics, language: a.language }
+}
+
+function pickMode(modesCsv: string, seed: number): string {
+  const modes = modesCsv.split(",").map((m) => m.trim()).filter(Boolean)
+  if (modes.length === 0) return "text"
+  return modes[seed % modes.length]
+}
+
+async function log(userId: string, kind: string, detail: string) {
+  await db.insert(events).values({ userId, kind, detail })
+}
+
+/** Plan a batch of topics into 'planned' drafts. */
+export async function planBatch(count?: number) {
+  const userId = await getUserId()
+  const agent = (await db.select().from(agents).where(eq(agents.userId, userId)).limit(1))[0]
+  if (!agent) return { ok: false as const, error: "请先创建 AI 员工" }
+  if (!hasAtlasKey()) return { ok: false as const, error: "AI 未配置：缺少 ATLASCLOUD_API_KEY" }
+
+  const n = count ?? agent.postsPerDay
+  try {
+    const topics = await planTopics(ctx(agent), n)
+    if (topics.length === 0) return { ok: false as const, error: "未能生成选题，请重试" }
+    let seed = Math.floor(Math.random() * 100)
+    await db.insert(drafts).values(
+      topics.map((topic) => ({
+        userId,
+        agentId: agent.id,
+        topic,
+        mode: pickMode(agent.modes, seed++),
+        status: "planned" as const,
+      })),
+    )
+    await log(userId, "plan", `规划了 ${topics.length} 条选题`)
+    revalidatePath("/agent")
+    return { ok: true as const, count: topics.length }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return { ok: false as const, error: friendlyAiError(msg) }
+  }
+}
+
+/** Generate content (caption + optional image) for a single draft. */
+export async function generateDraft(draftId: number) {
+  const userId = await getUserId()
+  const row = (
+    await db.select().from(drafts).where(and(eq(drafts.id, draftId), eq(drafts.userId, userId))).limit(1)
+  )[0]
+  if (!row) return { ok: false as const, error: "草稿不存在" }
+  const agent = (await db.select().from(agents).where(eq(agents.id, row.agentId)).limit(1))[0]
+  if (!agent) return { ok: false as const, error: "AI 员工不存在" }
+
+  await db.update(drafts).set({ status: "generating", error: null }).where(eq(drafts.id, draftId))
+  revalidatePath("/agent")
+
+  try {
+    const topic = row.topic ?? agent.name
+    const content = await generateCaption(ctx(agent), topic)
+    let imageUrl: string | null = null
+    if (NEEDS_IMAGE.has(row.mode)) {
+      imageUrl = await generatePostImage(ctx(agent), topic)
+    }
+    const note = NEEDS_VIDEO.has(row.mode) ? "视频生成暂未启用（当前 AI 服务不支持），已生成其余内容" : null
+    await db
+      .update(drafts)
+      .set({ content, imageUrl, status: "ready", error: note })
+      .where(eq(drafts.id, draftId))
+    revalidatePath("/agent")
+    return { ok: true as const }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    await db.update(drafts).set({ status: "failed", error: friendlyAiError(msg) }).where(eq(drafts.id, draftId))
+    revalidatePath("/agent")
+    return { ok: false as const, error: friendlyAiError(msg) }
+  }
+}
+
+/** Publish a ready draft to the agent's target Telegram chat. */
+export async function publishDraft(draftId: number) {
+  const userId = await getUserId()
+  const row = (
+    await db.select().from(drafts).where(and(eq(drafts.id, draftId), eq(drafts.userId, userId))).limit(1)
+  )[0]
+  if (!row) return { ok: false as const, error: "草稿不存在" }
+  if (!row.content && !row.imageUrl) return { ok: false as const, error: "草稿还没有内容，请先生成" }
+
+  const agent = (await db.select().from(agents).where(eq(agents.id, row.agentId)).limit(1))[0]
+  if (!agent?.botId || agent.chatId == null) {
+    return { ok: false as const, error: "请先在设定里选择要发布的目标频道 / 群" }
+  }
+  const bot = (await db.select().from(bots).where(eq(bots.id, agent.botId)).limit(1))[0]
+  if (!bot) return { ok: false as const, error: "机器人不存在，请重新连接" }
+
+  const res = row.imageUrl
+    ? await sendPhoto(bot.token, agent.chatId, row.imageUrl, row.content ?? undefined)
+    : await sendMessage(bot.token, agent.chatId, row.content ?? "")
+
+  if (!res.ok) {
+    await db.update(drafts).set({ status: "failed", error: res.error }).where(eq(drafts.id, draftId))
+    await log(userId, "error", `发布失败：${res.error}`)
+    revalidatePath("/agent")
+    return { ok: false as const, error: res.error }
+  }
+
+  await db
+    .update(drafts)
+    .set({ status: "published", publishedAt: new Date(), messageId: res.result.message_id, error: null })
+    .where(eq(drafts.id, draftId))
+  await log(userId, "publish", `AI 员工发布到「${agent.chatTitle ?? "频道"}」`)
+  revalidatePath("/agent")
+  return { ok: true as const }
+}
+
+/**
+ * One autopilot cycle: ensure there are planned drafts, generate the next
+ * pending one, and (if autopilot) publish ready drafts. Designed to be called
+ * repeatedly by cron. Does a bounded amount of work per call to stay fast.
+ */
+export async function runAgentOnce(force = false) {
+  const userId = await getUserId()
+  const agent = (await db.select().from(agents).where(eq(agents.userId, userId)).limit(1))[0]
+  if (!agent) return { ok: false as const, error: "没有 AI 员工" }
+  if (!force && !agent.autopilot) return { ok: true as const, skipped: "自动驾驶已关闭" }
+  if (!hasAtlasKey()) return { ok: false as const, error: "AI 未配置" }
+
+  // Respect active hours (server hour, best-effort).
+  const hour = new Date().getHours()
+  const inWindow = agent.activeFrom <= agent.activeTo
+    ? hour >= agent.activeFrom && hour < agent.activeTo
+    : hour >= agent.activeFrom || hour < agent.activeTo
+  if (!force && !inWindow) return { ok: true as const, skipped: "不在活跃时段" }
+
+  // 1) Ensure a backlog of planned drafts exists.
+  const pending = await db
+    .select()
+    .from(drafts)
+    .where(and(eq(drafts.userId, userId), inArray(drafts.status, ["planned", "ready"])))
+  if (pending.length === 0) {
+    const planned = await planBatch(agent.postsPerDay)
+    if (!planned.ok) return planned
+  }
+
+  // 2) Generate the oldest planned draft.
+  const next = (
+    await db
+      .select()
+      .from(drafts)
+      .where(and(eq(drafts.userId, userId), eq(drafts.status, "planned")))
+      .orderBy(drafts.createdAt)
+      .limit(1)
+  )[0]
+  if (next) {
+    await generateDraft(next.id)
+  }
+
+  // 3) Publish the oldest ready draft (autopilot only).
+  if (agent.autopilot || force) {
+    const ready = (
+      await db
+        .select()
+        .from(drafts)
+        .where(and(eq(drafts.userId, userId), eq(drafts.status, "ready")))
+        .orderBy(drafts.createdAt)
+        .limit(1)
+    )[0]
+    if (ready) {
+      await publishDraft(ready.id)
+    }
+  }
+
+  await db.update(agents).set({ lastRunAt: new Date() }).where(eq(agents.id, agent.id))
+  revalidatePath("/agent")
+  return { ok: true as const }
+}
+
+export async function getDrafts() {
+  const userId = await getUserId()
+  return db.select().from(drafts).where(eq(drafts.userId, userId)).orderBy(desc(drafts.createdAt)).limit(60)
+}
+
+export async function deleteDraft(id: number) {
+  const userId = await getUserId()
+  await db.delete(drafts).where(and(eq(drafts.id, id), eq(drafts.userId, userId)))
+  revalidatePath("/agent")
+  return { ok: true as const }
+}
+
+function friendlyAiError(msg: string) {
+  if (/credit card|payment|unlock your free credits|quota|billing|insufficient/i.test(msg)) {
+    return "AI 额度不足或未启用付费，请检查 AI 服务账户。"
+  }
+  if (/api key|unauthorized|401/i.test(msg)) return "AI 密钥无效或缺失（ATLASCLOUD_API_KEY）。"
+  return "生成失败，请稍后重试。"
+}

@@ -1,0 +1,569 @@
+"use client"
+
+import { useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
+import Image from "next/image"
+import {
+  Bot,
+  Play,
+  Sparkles,
+  Send,
+  Trash2,
+  Loader2,
+  ImageIcon,
+  Video,
+  FileText,
+  CheckCircle2,
+  Clock,
+  AlertCircle,
+  Zap,
+} from "lucide-react"
+import { Card } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
+import { Switch } from "@/components/ui/switch"
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { saveAgent, setAutopilot, type AgentInput } from "@/app/actions/agent"
+import { planBatch, generateDraft, publishDraft, deleteDraft, runAgentOnce } from "@/app/actions/pipeline"
+
+type Agent = {
+  id: number
+  name: string
+  persona: string
+  tone: string
+  topics: string | null
+  modes: string
+  postsPerDay: number
+  activeFrom: number
+  activeTo: number
+  chatId: number | null
+  autopilot: boolean
+  language: string
+  chatTitle: string | null
+  lastRunAt: Date | null
+}
+
+type Target = { chatId: number; title: string | null; username: string | null; type: string }
+
+type Draft = {
+  id: number
+  topic: string | null
+  mode: string
+  content: string | null
+  imageUrl: string | null
+  status: string
+  error: string | null
+  publishedAt: Date | null
+  createdAt: Date
+}
+
+const ALL_MODES = [
+  { value: "text", label: "纯文案", icon: FileText },
+  { value: "text_image", label: "文案 + 图片", icon: ImageIcon },
+  { value: "text_video", label: "文案 + 视频", icon: Video },
+  { value: "image_video", label: "图片 + 视频", icon: Video },
+]
+
+const TONES = ["专业友好", "轻松活泼", "权威严谨", "幽默风趣", "温暖亲和", "简洁犀利"]
+
+export function AgentClient({
+  agent,
+  targets,
+  drafts,
+}: {
+  agent: Agent | null
+  targets: Target[]
+  drafts: Draft[]
+}) {
+  const router = useRouter()
+  const [tab, setTab] = useState(agent ? "console" : "setup")
+
+  return (
+    <Tabs value={tab} onValueChange={setTab} className="gap-6">
+      <TabsList>
+        <TabsTrigger value="setup">
+          <Bot className="mr-1.5 size-4" />
+          员工设定
+        </TabsTrigger>
+        <TabsTrigger value="console">
+          <Zap className="mr-1.5 size-4" />
+          工作台
+        </TabsTrigger>
+      </TabsList>
+
+      <TabsContent value="setup">
+        <SetupForm agent={agent} targets={targets} onSaved={() => { setTab("console"); router.refresh() }} />
+      </TabsContent>
+
+      <TabsContent value="console">
+        {agent ? (
+          <Console agent={agent} drafts={drafts} />
+        ) : (
+          <EmptyConsole onGoSetup={() => setTab("setup")} />
+        )}
+      </TabsContent>
+    </Tabs>
+  )
+}
+
+function EmptyConsole({ onGoSetup }: { onGoSetup: () => void }) {
+  return (
+    <Card className="flex flex-col items-center gap-4 p-12 text-center">
+      <div className="flex size-14 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
+        <Bot className="size-7" />
+      </div>
+      <div className="flex flex-col gap-1">
+        <h3 className="text-lg font-semibold text-foreground">还没有创建 AI 员工</h3>
+        <p className="max-w-sm text-sm text-muted-foreground">
+          先给它一个人设与工作规则，它就能自动规划选题、生成文案配图，并发布到你的频道。
+        </p>
+      </div>
+      <Button onClick={onGoSetup}>
+        <Bot className="mr-1.5 size-4" />
+        去创建
+      </Button>
+    </Card>
+  )
+}
+
+function SetupForm({
+  agent,
+  targets,
+  onSaved,
+}: {
+  agent: Agent | null
+  targets: Target[]
+  onSaved: () => void
+}) {
+  const [name, setName] = useState(agent?.name ?? "")
+  const [persona, setPersona] = useState(agent?.persona ?? "")
+  const [tone, setTone] = useState(agent?.tone ?? "专业友好")
+  const [topics, setTopics] = useState(agent?.topics ?? "")
+  const [modes, setModes] = useState<string[]>(agent?.modes.split(",").filter(Boolean) ?? ["text", "text_image"])
+  const [postsPerDay, setPostsPerDay] = useState(agent?.postsPerDay ?? 2)
+  const [activeFrom, setActiveFrom] = useState(agent?.activeFrom ?? 9)
+  const [activeTo, setActiveTo] = useState(agent?.activeTo ?? 22)
+  const [chatId, setChatId] = useState<string>(agent?.chatId != null ? String(agent.chatId) : "")
+  const [language, setLanguage] = useState(agent?.language ?? "中文")
+  const [error, setError] = useState<string | null>(null)
+  const [pending, start] = useTransition()
+
+  function toggleMode(m: string) {
+    setModes((prev) => (prev.includes(m) ? prev.filter((x) => x !== m) : [...prev, m]))
+  }
+
+  function submit() {
+    setError(null)
+    if (!name.trim() || !persona.trim()) {
+      setError("请填写员工名称和人设设定")
+      return
+    }
+    if (modes.length === 0) {
+      setError("请至少选择一种内容模式")
+      return
+    }
+    const input: AgentInput = {
+      name,
+      persona,
+      tone,
+      topics,
+      modes,
+      postsPerDay,
+      activeFrom,
+      activeTo,
+      chatId: chatId ? Number(chatId) : null,
+      autopilot: agent?.autopilot ?? false,
+      language,
+    }
+    start(async () => {
+      const res = await saveAgent(input)
+      if (!res.ok) {
+        setError(res.error ?? "保存失败")
+        return
+      }
+      onSaved()
+    })
+  }
+
+  return (
+    <div className="flex flex-col gap-5">
+      <Card className="flex flex-col gap-5 p-6">
+        <div className="flex flex-col gap-2">
+          <label className="text-sm font-medium text-foreground">员工名称</label>
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：小波 · 科技资讯编辑" />
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <label className="text-sm font-medium text-foreground">人设与职责设定</label>
+          <Textarea
+            value={persona}
+            onChange={(e) => setPersona(e.target.value)}
+            rows={5}
+            placeholder="描述这个 AI 员工是谁、为哪个账号服务、目标受众、内容方向、要达成的目标。例如：你是一个专注 AI 前沿资讯的频道主理人，面向中文科技爱好者，每天分享最新 AI 产品、通俗解读趋势，语气专业但接地气，目标是把频道做成大家追更 AI 动态的第一站。"
+          />
+          <p className="text-xs text-muted-foreground">这是驱动所有规划与生成的核心，写得越具体，产出越贴合你的需求。</p>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="flex flex-col gap-2">
+            <label className="text-sm font-medium text-foreground">语气风格</label>
+            <Select value={tone} onValueChange={(v) => setTone(v ?? "专业友好")}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {TONES.map((t) => (
+                  <SelectItem key={t} value={t}>
+                    {t}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex flex-col gap-2">
+            <label className="text-sm font-medium text-foreground">输出语言</label>
+            <Select value={language} onValueChange={(v) => setLanguage(v ?? "中文")}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {["中文", "English", "中英双语"].map((l) => (
+                  <SelectItem key={l} value={l}>
+                    {l}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <label className="text-sm font-medium text-foreground">重点主题（可选，逗号分隔）</label>
+          <Input
+            value={topics}
+            onChange={(e) => setTopics(e.target.value)}
+            placeholder="例如：大模型, AI 绘画, 效率工具, 行业动态"
+          />
+        </div>
+      </Card>
+
+      <Card className="flex flex-col gap-5 p-6">
+        <div className="flex flex-col gap-2.5">
+          <label className="text-sm font-medium text-foreground">内容模式（可多选，自动轮换）</label>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {ALL_MODES.map((m) => {
+              const active = modes.includes(m.value)
+              const Icon = m.icon
+              return (
+                <button
+                  key={m.value}
+                  type="button"
+                  onClick={() => toggleMode(m.value)}
+                  className={
+                    "flex flex-col items-center gap-1.5 rounded-lg border p-3 text-sm transition-colors " +
+                    (active
+                      ? "border-primary bg-primary/5 text-foreground"
+                      : "border-border text-muted-foreground hover:bg-secondary")
+                  }
+                >
+                  <Icon className="size-5" />
+                  {m.label}
+                </button>
+              )
+            })}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            视频生成暂未启用（当前 AI 服务不支持视频）；选择含视频的模式时会自动生成文案与图片，视频位留待后续接入。
+          </p>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div className="flex flex-col gap-2">
+            <label className="text-sm font-medium text-foreground">每天发帖数</label>
+            <Input
+              type="number"
+              min={1}
+              max={20}
+              value={postsPerDay}
+              onChange={(e) => setPostsPerDay(Math.max(1, Number(e.target.value) || 1))}
+            />
+          </div>
+          <div className="flex flex-col gap-2">
+            <label className="text-sm font-medium text-foreground">活跃时段（从）</label>
+            <Input
+              type="number"
+              min={0}
+              max={23}
+              value={activeFrom}
+              onChange={(e) => setActiveFrom(Math.min(23, Math.max(0, Number(e.target.value) || 0)))}
+            />
+          </div>
+          <div className="flex flex-col gap-2">
+            <label className="text-sm font-medium text-foreground">活跃时段（到）</label>
+            <Input
+              type="number"
+              min={0}
+              max={23}
+              value={activeTo}
+              onChange={(e) => setActiveTo(Math.min(23, Math.max(0, Number(e.target.value) || 0)))}
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <label className="text-sm font-medium text-foreground">发布目标频道 / 群</label>
+          {targets.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
+              还没有可用的频道 / 群。请先到「频道与群组」连接机器人并绑定目标，AI 员工才能发布。
+            </div>
+          ) : (
+            <Select value={chatId} onValueChange={(v) => setChatId(v ?? "")}>
+              <SelectTrigger>
+                <SelectValue placeholder="选择一个已绑定的频道 / 群" />
+              </SelectTrigger>
+              <SelectContent>
+                {targets.map((t) => (
+                  <SelectItem key={t.chatId} value={String(t.chatId)}>
+                    {t.title ?? t.username ?? String(t.chatId)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </div>
+      </Card>
+
+      {error && (
+        <div className="flex items-center gap-2 rounded-lg bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          <AlertCircle className="size-4" />
+          {error}
+        </div>
+      )}
+
+      <div className="flex justify-end">
+        <Button onClick={submit} disabled={pending}>
+          {pending ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <Bot className="mr-1.5 size-4" />}
+          {agent ? "保存设定" : "创建 AI 员工"}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function Console({ agent, drafts }: { agent: Agent; drafts: Draft[] }) {
+  const router = useRouter()
+  const [autopilot, setAutopilotState] = useState(agent.autopilot)
+  const [pending, start] = useTransition()
+  const [busy, setBusy] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  function toggleAuto(v: boolean) {
+    setAutopilotState(v)
+    start(async () => {
+      await setAutopilot(v)
+      router.refresh()
+    })
+  }
+
+  function run(label: string, fn: () => Promise<{ ok: boolean; error?: string; skipped?: string }>) {
+    setBusy(label)
+    setNotice(null)
+    start(async () => {
+      const res = await fn()
+      setBusy(null)
+      if (!res.ok) setNotice(res.error ?? "操作失败")
+      else if (res.skipped) setNotice(res.skipped)
+      router.refresh()
+    })
+  }
+
+  const publishedCount = drafts.filter((d) => d.status === "published").length
+  const readyCount = drafts.filter((d) => d.status === "ready").length
+
+  return (
+    <div className="flex flex-col gap-5">
+      <Card className="flex flex-col gap-4 p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+              <Bot className="size-6" />
+            </div>
+            <div className="flex flex-col">
+              <span className="text-base font-semibold text-foreground">{agent.name}</span>
+              <span className="text-sm text-muted-foreground">
+                目标：{agent.chatTitle ?? "未设置频道"} · 每天 {agent.postsPerDay} 帖
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-3 rounded-lg border border-border px-4 py-2.5">
+            <div className="flex flex-col">
+              <span className="text-sm font-medium text-foreground">全自动驾驶</span>
+              <span className="text-xs text-muted-foreground">
+                {autopilot ? "自动规划·生成·发布中" : "已暂停，仅手动运行"}
+              </span>
+            </div>
+            <Switch checked={autopilot} onCheckedChange={toggleAuto} disabled={pending} />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={pending}
+            onClick={() => run("plan", () => planBatch())}
+          >
+            {busy === "plan" ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <Sparkles className="mr-1.5 size-4" />}
+            规划选题
+          </Button>
+          <Button
+            size="sm"
+            disabled={pending}
+            onClick={() => run("run", () => runAgentOnce(true))}
+          >
+            {busy === "run" ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <Play className="mr-1.5 size-4" />}
+            立即运行一轮
+          </Button>
+        </div>
+
+        {notice && <p className="text-sm text-muted-foreground">{notice}</p>}
+
+        <div className="flex gap-6 border-t border-border pt-4 text-sm">
+          <div>
+            <span className="text-muted-foreground">待发布</span>{" "}
+            <span className="font-semibold text-foreground">{readyCount}</span>
+          </div>
+          <div>
+            <span className="text-muted-foreground">已发布</span>{" "}
+            <span className="font-semibold text-foreground">{publishedCount}</span>
+          </div>
+          {agent.lastRunAt && (
+            <div className="text-muted-foreground">
+              上次运行：{new Date(agent.lastRunAt).toLocaleString("zh-CN", { hour12: false })}
+            </div>
+          )}
+        </div>
+      </Card>
+
+      {drafts.length === 0 ? (
+        <Card className="flex flex-col items-center gap-3 p-10 text-center">
+          <Sparkles className="size-8 text-muted-foreground" />
+          <p className="text-sm text-muted-foreground">
+            还没有内容。点上方「规划选题」让 AI 员工生成一批选题，或「立即运行一轮」跑完整流程。
+          </p>
+        </Card>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {drafts.map((d) => (
+            <DraftCard key={d.id} draft={d} pending={pending} onRun={run} />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const MODE_LABEL: Record<string, string> = {
+  text: "纯文案",
+  text_image: "文案+图片",
+  text_video: "文案+视频",
+  image_video: "图片+视频",
+}
+
+function StatusPill({ status }: { status: string }) {
+  const map: Record<string, { label: string; cls: string; icon: typeof Clock }> = {
+    planned: { label: "已规划", cls: "bg-secondary text-muted-foreground", icon: Clock },
+    generating: { label: "生成中", cls: "bg-chart-2/15 text-chart-2", icon: Loader2 },
+    ready: { label: "待发布", cls: "bg-chart-4/15 text-chart-4", icon: CheckCircle2 },
+    published: { label: "已发布", cls: "bg-chart-1/15 text-chart-1", icon: Send },
+    failed: { label: "失败", cls: "bg-destructive/10 text-destructive", icon: AlertCircle },
+  }
+  const s = map[status] ?? map.planned
+  const Icon = s.icon
+  return (
+    <span className={"inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium " + s.cls}>
+      <Icon className={"size-3 " + (status === "generating" ? "animate-spin" : "")} />
+      {s.label}
+    </span>
+  )
+}
+
+function DraftCard({
+  draft,
+  pending,
+  onRun,
+}: {
+  draft: Draft
+  pending: boolean
+  onRun: (label: string, fn: () => Promise<{ ok: boolean; error?: string }>) => void
+}) {
+  return (
+    <Card className="flex flex-col gap-3 p-5">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusPill status={draft.status} />
+            <span className="rounded-full bg-secondary px-2.5 py-0.5 text-xs text-muted-foreground">
+              {MODE_LABEL[draft.mode] ?? draft.mode}
+            </span>
+          </div>
+          <p className="truncate text-sm font-medium text-foreground">{draft.topic ?? "（无选题）"}</p>
+        </div>
+        <button
+          type="button"
+          aria-label="删除"
+          disabled={pending}
+          onClick={() => onRun("del" + draft.id, () => deleteDraft(draft.id))}
+          className="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-destructive"
+        >
+          <Trash2 className="size-4" />
+        </button>
+      </div>
+
+      {draft.imageUrl && (
+        <div className="relative aspect-video w-full max-w-sm overflow-hidden rounded-lg border border-border">
+          <Image src={draft.imageUrl || "/placeholder.svg"} alt={draft.topic ?? "配图"} fill className="object-cover" unoptimized />
+        </div>
+      )}
+
+      {draft.content && (
+        <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/90">{draft.content}</p>
+      )}
+
+      {draft.error && <p className="text-xs text-chart-4">{draft.error}</p>}
+
+      <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+        {(draft.status === "planned" || draft.status === "failed") && (
+          <Button size="sm" variant="outline" disabled={pending} onClick={() => onRun("gen" + draft.id, () => generateDraft(draft.id))}>
+            <Sparkles className="mr-1.5 size-4" />
+            生成内容
+          </Button>
+        )}
+        {draft.status === "ready" && (
+          <>
+            <Button size="sm" disabled={pending} onClick={() => onRun("pub" + draft.id, () => publishDraft(draft.id))}>
+              <Send className="mr-1.5 size-4" />
+              发布
+            </Button>
+            <Button size="sm" variant="outline" disabled={pending} onClick={() => onRun("regen" + draft.id, () => generateDraft(draft.id))}>
+              重新生成
+            </Button>
+          </>
+        )}
+        {draft.status === "published" && draft.publishedAt && (
+          <span className="text-xs text-muted-foreground">
+            已发布 · {new Date(draft.publishedAt).toLocaleString("zh-CN", { hour12: false })}
+          </span>
+        )}
+      </div>
+    </Card>
+  )
+}

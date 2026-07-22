@@ -157,6 +157,53 @@ export const events = pgTable('events', {
   createdAt: timestamp('createdAt').notNull().defaultNow(),
 })
 
+// The AI "employee": a persona-driven agent that plans, generates, and posts.
+export const agents = pgTable('agents', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  name: text('name').notNull(),
+  // Free-form persona / role description ("设定") that drives all generation.
+  persona: text('persona').notNull(),
+  tone: text('tone').notNull().default('专业友好'),
+  // Comma-separated topic themes the agent should cover.
+  topics: text('topics'),
+  // Which content modes to rotate through: 'text' | 'text_image' | 'text_video' | 'image_video'.
+  modes: text('modes').notNull().default('text,text_image'),
+  // Posts per day the agent should aim for.
+  postsPerDay: integer('postsPerDay').notNull().default(2),
+  // Active window (hour of day, 0-23) during which posting is allowed.
+  activeFrom: integer('activeFrom').notNull().default(9),
+  activeTo: integer('activeTo').notNull().default(22),
+  // Target chat to publish into.
+  botId: integer('botId'),
+  chatId: bigint('chatId', { mode: 'number' }),
+  chatTitle: text('chatTitle'),
+  // Full self-driving: plan -> generate -> publish with no approval.
+  autopilot: boolean('autopilot').notNull().default(false),
+  language: text('language').notNull().default('中文'),
+  lastRunAt: timestamp('lastRunAt'),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+})
+
+// A single planned/generated post produced by the agent pipeline.
+export const drafts = pgTable('drafts', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  agentId: integer('agentId').notNull(),
+  topic: text('topic'),
+  mode: text('mode').notNull().default('text'),
+  content: text('content'),
+  imageUrl: text('imageUrl'),
+  videoUrl: text('videoUrl'),
+  // 'planned' | 'generating' | 'ready' | 'published' | 'failed'
+  status: text('status').notNull().default('planned'),
+  scheduledAt: timestamp('scheduledAt'),
+  publishedAt: timestamp('publishedAt'),
+  messageId: bigint('messageId', { mode: 'number' }),
+  error: text('error'),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+})
+
 // Reusable content templates for the evergreen content pool.
 export const templates = pgTable('templates', {
   id: serial('id').primaryKey(),
