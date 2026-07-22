@@ -1,4 +1,4 @@
-import { generateText, experimental_generateImage as generateImage } from "ai"
+import { generateText, generateImage } from "ai"
 import { put } from "@vercel/blob"
 import { atlas, TEXT_MODEL, IMAGE_MODEL, extractJson } from "@/lib/ai"
 
@@ -61,7 +61,9 @@ export async function generateCaption(agent: AgentContext, topic: string): Promi
 }
 
 /**
- * Generate an image for a topic and upload it to Blob, returning the public URL.
+ * Generate an image for a topic and upload it to the (private) Blob store.
+ * Returns the blob pathname, which is served in-app via /api/media and sent to
+ * Telegram as raw bytes (Telegram cannot authenticate against a private store).
  *
  * Uses gpt-image-2 via AtlasCloud's standard /images/generations endpoint
  * (verified working; the Gemini image models 500 on AtlasCloud).
@@ -79,7 +81,8 @@ Style: clean, modern, eye-catching, no text overlay, suitable as a Telegram chan
   const blob = await put(
     `agent-posts/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`,
     buffer,
-    { access: "public", contentType: image.mediaType ?? "image/png" },
+    { access: "private", contentType: image.mediaType ?? "image/png" },
   )
-  return blob.url
+  // Store the pathname (not the URL) — private blob URLs are not directly usable.
+  return blob.pathname
 }

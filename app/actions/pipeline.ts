@@ -6,8 +6,9 @@ import { db } from "@/lib/db"
 import { agents, drafts, bots, events } from "@/lib/db/schema"
 import { OWNER_ID } from "@/lib/gate"
 import { hasAtlasKey } from "@/lib/ai"
+import { get } from "@vercel/blob"
 import { planTopics, generateCaption, generatePostImage, type AgentContext } from "@/lib/generate"
-import { sendMessage, sendPhoto } from "@/lib/telegram"
+import { sendMessage, sendPhotoBytes } from "@/lib/telegram"
 
 async function getUserId() {
   return OWNER_ID
@@ -91,9 +92,10 @@ export async function generateDraft(draftId: number) {
     return { ok: true as const }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    await db.update(drafts).set({ status: "failed", error: friendlyAiError(msg) }).where(eq(drafts.id, draftId))
+    console.log("[v0] generateDraft error:", msg, err instanceof Error ? err.stack : "")
+    await db.update(drafts).set({ status: "failed", error: msg.slice(0, 300) }).where(eq(drafts.id, draftId))
     revalidatePath("/agent")
-    return { ok: false as const, error: friendlyAiError(msg) }
+    return { ok: false as const, error: msg.slice(0, 300) }
   }
 }
 
@@ -113,9 +115,20 @@ export async function publishDraft(draftId: number) {
   const bot = (await db.select().from(bots).where(eq(bots.id, agent.botId)).limit(1))[0]
   if (!bot) return { ok: false as const, error: "机器人不存在，请重新连接" }
 
-  const res = row.imageUrl
-    ? await sendPhoto(bot.token, agent.chatId, row.imageUrl, row.content ?? undefined)
-    : await sendMessage(bot.token, agent.chatId, row.content ?? "")
+  let res
+  if (row.imageUrl) {
+    // imageUrl holds a private Blob pathname; fetch bytes and upload to Telegram.
+    const blob = await get(row.imageUrl, { access: "private" })
+    if (!blob) {
+      res = { ok: false as const, error: "配图读取失败" }
+    } else {
+      const bytes = new Uint8Array(await new Response(blob.stream).arrayBuffer())
+      const filename = row.imageUrl.split("/").pop() || "image.png"
+      res = await sendPhotoBytes(bot.token, agent.chatId, bytes, filename, row.content ?? undefined)
+    }
+  } else {
+    res = await sendMessage(bot.token, agent.chatId, row.content ?? "")
+  }
 
   if (!res.ok) {
     await db.update(drafts).set({ status: "failed", error: res.error }).where(eq(drafts.id, draftId))

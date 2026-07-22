@@ -530,7 +530,7 @@ function DraftCard({
 
       {draft.imageUrl && (
         <div className="relative aspect-video w-full max-w-sm overflow-hidden rounded-lg border border-border">
-          <Image src={draft.imageUrl || "/placeholder.svg"} alt={draft.topic ?? "配图"} fill className="object-cover" unoptimized />
+          <Image src={`/api/media?pathname=${encodeURIComponent(draft.imageUrl)}`} alt={draft.topic ?? "配图"} fill className="object-cover" unoptimized />
         </div>
       )}
 

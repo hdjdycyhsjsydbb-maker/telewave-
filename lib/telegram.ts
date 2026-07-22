@@ -18,6 +18,33 @@ async function call<T>(token: string, method: string, params?: Record<string, un
   }
 }
 
+/** Send a photo by uploading raw bytes (multipart). Use when the image is not
+ * publicly reachable by a URL (e.g. stored in a private Blob store). */
+export async function sendPhotoBytes(
+  token: string,
+  chatId: string | number,
+  bytes: Uint8Array,
+  filename: string,
+  caption?: string,
+): Promise<TelegramResult<{ message_id: number }>> {
+  try {
+    const form = new FormData()
+    form.append("chat_id", String(chatId))
+    if (caption) form.append("caption", caption)
+    form.append("photo", new Blob([bytes as BlobPart]), filename)
+    const res = await fetch(`${API_BASE}/bot${token}/sendPhoto`, {
+      method: "POST",
+      body: form,
+      cache: "no-store",
+    })
+    const data = (await res.json()) as { ok: boolean; result?: { message_id: number }; description?: string }
+    if (!data.ok) return { ok: false, error: data.description || "Telegram 发送图片失败" }
+    return { ok: true, result: data.result as { message_id: number } }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "网络错误" }
+  }
+}
+
 export type TelegramBotInfo = {
   id: number
   is_bot: boolean
