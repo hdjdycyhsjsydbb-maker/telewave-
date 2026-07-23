@@ -324,20 +324,29 @@ function ImportCard({ targets }: { targets: Target[] }) {
   const router = useRouter()
   const [target, setTarget] = useState<string>(targets.length > 0 ? String(targets[0].chatId) : "")
   const [text, setText] = useState("")
+  // "single" = the whole box is ONE post (best for long multi-line posts);
+  // "multi" = split into several posts on a separator line of only dashes.
+  const [mode, setMode] = useState<"single" | "multi">("single")
   const [pending, start] = useTransition()
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  // Split pasted text into individual posts. A blank line separates posts; if
-  // there are no blank lines, fall back to one post per non-empty line.
+  // Split pasted text into individual posts based on the chosen mode. Internal
+  // line breaks and blank lines within a post are always preserved.
   function splitPosts(raw: string): string[] {
-    const byBlank = raw
-      .split(/\n\s*\n/)
+    if (mode === "single") {
+      const one = raw.trim()
+      return one ? [one] : []
+    }
+    // Multi mode: posts are separated by a line containing only dashes (--- or
+    // more). This keeps each post intact even when it spans many lines.
+    return raw
+      .split(/\n[ \t]*-{3,}[ \t]*\n/)
       .map((s) => s.trim())
       .filter(Boolean)
-    if (byBlank.length > 1) return byBlank
-    return raw.split("\n").map((s) => s.trim()).filter(Boolean)
   }
+
+  const previewCount = splitPosts(text).length
 
   function submit() {
     setNotice(null)
@@ -396,14 +405,51 @@ function ImportCard({ targets }: { targets: Target[] }) {
       </div>
 
       <div className="flex flex-col gap-2">
+        <label className="text-sm font-medium text-foreground">导入方式</label>
+        <div className="flex gap-2">
+          <Button
+            type="button"
+            variant={mode === "single" ? "default" : "secondary"}
+            size="sm"
+            className="flex-1"
+            onClick={() => setMode("single")}
+          >
+            整段作为一条帖子
+          </Button>
+          <Button
+            type="button"
+            variant={mode === "multi" ? "default" : "secondary"}
+            size="sm"
+            className="flex-1"
+            onClick={() => setMode("multi")}
+          >
+            一次导入多条
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground text-pretty">
+          {mode === "single"
+            ? "无论多少行、多少空行，整个输入框里的内容都会当成一条完整帖子导入。长帖子选这个。"
+            : "把多条帖子一起粘进来，每两条之间单独用一行「---」隔开。每条内部的换行和空行都会原样保留。"}
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-2">
         <label className="text-sm font-medium text-foreground">帖子内容</label>
         <Textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
-          rows={6}
-          placeholder={"每条帖子之间用一个空行隔开，例如：\n\n本周AI快讯：xxx 发布了新模型……\n\n三个提升效率的工具：第一个……"}
+          rows={8}
+          placeholder={
+            mode === "single"
+              ? "把一整条帖子粘进来，可以有很多行、很多段落……"
+              : "第一条帖子的完整内容\n可以有多行\n\n---\n\n第二条帖子的完整内容\n也可以有多行"
+          }
         />
-        <p className="text-xs text-muted-foreground">用空行分隔每条帖子；也可以一行一条。</p>
+        {text.trim() && (
+          <p className="text-xs text-muted-foreground">
+            将导入 <span className="font-medium text-foreground">{previewCount}</span> 条帖子
+          </p>
+        )}
       </div>
 
       {error && (
@@ -422,7 +468,7 @@ function ImportCard({ targets }: { targets: Target[] }) {
       <div>
         <Button onClick={submit} disabled={pending || !text.trim()}>
           {pending ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <ClipboardPaste className="mr-1.5 size-4" />}
-          导入帖子
+          {previewCount > 1 ? `导入 ${previewCount} 条帖子` : "导入帖子"}
         </Button>
       </div>
     </Card>
