@@ -162,6 +162,32 @@ export async function importChannelPosts(chatId: number, texts: string[]) {
   return { ok: true as const, count: clean.length }
 }
 
+/** List collected posts (imported + auto-captured) for display/management. */
+export async function getChannelPosts() {
+  const userId = await getUserId()
+  const rows = await db
+    .select({
+      id: channelPosts.id,
+      chatId: channelPosts.chatId,
+      content: channelPosts.content,
+      source: channelPosts.source,
+      createdAt: channelPosts.createdAt,
+    })
+    .from(channelPosts)
+    .where(eq(channelPosts.userId, userId))
+    .orderBy(desc(channelPosts.createdAt))
+    .limit(300)
+  return rows
+}
+
+/** Delete a single collected post by id (scoped to the owner). */
+export async function deleteChannelPost(id: number) {
+  const userId = await getUserId()
+  await db.delete(channelPosts).where(and(eq(channelPosts.userId, userId), eq(channelPosts.id, id)))
+  revalidatePath("/agent")
+  return { ok: true as const }
+}
+
 export type ChannelAnalysis = {
   persona: string
   tone: string

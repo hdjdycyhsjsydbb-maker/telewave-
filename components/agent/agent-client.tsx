@@ -40,6 +40,7 @@ import {
   setAutopilot,
   analyzeChannel,
   importChannelPosts,
+  deleteChannelPost,
   type AgentInput,
 } from "@/app/actions/agent"
 import { planBatch, generateDraft, publishDraft, deleteDraft, runAgentOnce } from "@/app/actions/pipeline"
@@ -96,6 +97,8 @@ type Draft = {
   createdAt: Date
 }
 
+type ChannelPost = { id: number; chatId: number; content: string; source: string }
+
 const ALL_MODES = [
   { value: "text", label: "纯文案", icon: FileText },
   { value: "text_image", label: "文案 + 图片", icon: ImageIcon },
@@ -113,6 +116,7 @@ export function AgentClient({
   bots,
   chats,
   rules,
+  posts,
 }: {
   agent: Agent | null
   targets: Target[]
@@ -121,6 +125,7 @@ export function AgentClient({
   bots: BotOption[]
   chats: ChatOption[]
   rules: RuleRow[]
+  posts: ChannelPost[]
 }) {
   const router = useRouter()
   const [tab, setTab] = useState(agent ? "console" : "setup")
@@ -147,6 +152,7 @@ export function AgentClient({
           agent={agent}
           targets={targets}
           contentStats={contentStats}
+          posts={posts}
           onSaved={() => { setTab("console"); router.refresh() }}
         />
       </TabsContent>
@@ -323,10 +329,11 @@ function AnalyzeCard({
   )
 }
 
-function ImportCard({ targets }: { targets: Target[] }) {
+function ImportCard({ targets, posts }: { targets: Target[]; posts: ChannelPost[] }) {
   const router = useRouter()
   const [target, setTarget] = useState<string>(targets.length > 0 ? String(targets[0].chatId) : "")
   const [text, setText] = useState("")
+  const [deletingId, setDeletingId] = useState<number | null>(null)
   // "single" = the whole box is ONE post (best for long multi-line posts);
   // "multi" = split into several posts on a separator line of only dashes.
   const [mode, setMode] = useState<"single" | "multi">("single")
@@ -354,26 +361,39 @@ function ImportCard({ targets }: { targets: Target[] }) {
   function submit() {
     setNotice(null)
     setError(null)
-    const posts = splitPosts(text)
+    const parts = splitPosts(text)
     if (!target) {
       setError("请选择要归属的频道 / 群")
       return
     }
-    if (posts.length === 0) {
+    if (parts.length === 0) {
       setError("请粘贴至少一条帖子内容")
       return
     }
     start(async () => {
-      const res = await importChannelPosts(Number(target), posts)
+      const res = await importChannelPosts(Number(target), parts)
       if (!res.ok) {
         setError(res.error)
         return
       }
-      setNotice(`已导入 ${res.count} 条历史帖子，可在上方"分析内容"里使用。`)
+      setNotice(`已导入 ${res.count} 条历史帖子，AI 已可用于分析和写作。`)
       setText("")
       router.refresh()
     })
   }
+
+  function remove(id: number) {
+    setDeletingId(id)
+    start(async () => {
+      await deleteChannelPost(id)
+      setDeletingId(null)
+      router.refresh()
+    })
+  }
+
+  // Posts already collected for the currently selected channel (imported +
+  // auto-captured). This is what reassures the user their imports persisted.
+  const collected = target ? posts.filter((p) => String(p.chatId) === target) : []
 
   if (targets.length === 0) return null
 
@@ -474,6 +494,50 @@ function ImportCard({ targets }: { targets: Target[] }) {
           {previewCount > 1 ? `导入 ${previewCount} 条帖子` : "导入帖子"}
         </Button>
       </div>
+
+      <div className="flex flex-col gap-2 border-t border-border pt-4">
+        <div className="flex items-center justify-between">
+          <span className="text-sm font-medium text-foreground">已收录的帖子</span>
+          <span className="text-xs text-muted-foreground">
+            共 {collected.length} 条{collected.length > 0 ? "，AI 会用它们来分析和写作" : ""}
+          </span>
+        </div>
+        {collected.length === 0 ? (
+          <p className="text-xs text-muted-foreground text-pretty">
+            该频道还没有收录任何帖子。导入后会永久保存在这里，切换页面也不会消失。
+          </p>
+        ) : (
+          <ul className="flex max-h-72 flex-col gap-2 overflow-y-auto">
+            {collected.map((p) => (
+              <li
+                key={p.id}
+                className="flex items-start gap-2 rounded-lg border border-border bg-muted/30 p-3"
+              >
+                <span className="mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-accent text-accent-foreground">
+                  {p.source === "manual" ? "手动导入" : "自动捕获"}
+                </span>
+                <p className="flex-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground line-clamp-3">
+                  {p.content}
+                </p>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+                  onClick={() => remove(p.id)}
+                  disabled={pending && deletingId === p.id}
+                  aria-label="删除这条帖子"
+                >
+                  {pending && deletingId === p.id ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="size-3.5" />
+                  )}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </Card>
   )
 }
@@ -482,11 +546,13 @@ function SetupForm({
   agent,
   targets,
   contentStats,
+  posts,
   onSaved,
 }: {
   agent: Agent | null
   targets: Target[]
   contentStats: ContentStat[]
+  posts: ChannelPost[]
   onSaved: () => void
 }) {
   const [name, setName] = useState(agent?.name ?? "")
@@ -557,7 +623,7 @@ function SetupForm({
 
   return (
     <div className="flex flex-col gap-5">
-      <ImportCard targets={targets} />
+      <ImportCard targets={targets} posts={posts} />
 
       <AnalyzeCard contentStats={contentStats} onApply={applyAnalysis} />
 
