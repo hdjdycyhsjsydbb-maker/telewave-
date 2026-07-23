@@ -515,7 +515,7 @@ function ChatPanel({
               停止
             </Button>
           ) : (
-            <Button onClick={submit} disabled={!input.trim()} className="h-11 shrink-0">
+            <Button onClick={submit} disabled={!input.trim()} className="h-11 shrink-0" aria-label="发送">
               <Send className="size-4" />
             </Button>
           )}
