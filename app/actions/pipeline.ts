@@ -119,10 +119,19 @@ export async function generateDraft(draftId: number) {
     const promoLink = pickPromoLink(agent.promoLinks)
     const content = await generateCaption(ctx(agent, samples), topic, promoLink)
     let images: string[] = []
+    const notes: string[] = []
     if (NEEDS_IMAGE.has(row.mode)) {
-      images = await generatePostImages(ctx(agent, samples), topic, agent.maxImages)
+      const result = await generatePostImages(ctx(agent, samples), topic, agent.maxImages)
+      images = result.images
+      // The image step was expected to produce images but returned none — make
+      // this visible instead of silently shipping a text-only post.
+      if (images.length === 0) {
+        notes.push(`配图生成失败：${friendlyImageError(result.error)}`)
+      }
     }
-    const note = NEEDS_VIDEO.has(row.mode) ? "视频生成暂未启用（当前 AI 服务不支持），已生成其余内容" : null
+    if (NEEDS_VIDEO.has(row.mode)) {
+      notes.push("视频生成暂未启用（当前 AI 服务不支持），已生成其余内容")
+    }
     await db
       .update(drafts)
       .set({
@@ -130,7 +139,7 @@ export async function generateDraft(draftId: number) {
         imageUrl: images[0] ?? null,
         imageUrls: images.length > 0 ? JSON.stringify(images) : null,
         status: "ready",
-        error: note,
+        error: notes.length > 0 ? notes.join("；") : null,
       })
       .where(eq(drafts.id, draftId))
     revalidatePath("/agent")
@@ -282,6 +291,16 @@ export async function deleteDraft(id: number) {
   await db.delete(drafts).where(and(eq(drafts.id, id), eq(drafts.userId, userId)))
   revalidatePath("/agent")
   return { ok: true as const }
+}
+
+function friendlyImageError(msg: string | null) {
+  if (!msg) return "未知原因，未生成任何图片"
+  if (/Just a moment|cloudflare|403/i.test(msg)) {
+    return "图片服务 ZenCreator 被 Cloudflare 拦截（返回 403），当前服务器无法通过其人机验证。请确认该 API 是否需要 IP 白名单，或改用其他图片服务。"
+  }
+  if (/ZENCREATOR_API_KEY|缺少/i.test(msg)) return "缺少或未配置 ZENCREATOR_API_KEY。"
+  if (/timeout|超时/i.test(msg)) return "图片生成超时，请稍后重试。"
+  return msg.slice(0, 160)
 }
 
 function friendlyAiError(msg: string) {

@@ -126,13 +126,18 @@ async function uploadImage(bytes: Uint8Array, contentType: string): Promise<stri
 
 /**
  * Generate 1..max images for a topic via ZenCreator and upload each to the
- * (private) Blob store. Returns an array of blob pathnames (served in-app via
- * /api/media and sent to Telegram as raw bytes). Individual failures are
- * skipped so a post still gets whatever images succeeded.
+ * (private) Blob store. Returns the blob pathnames of any images that
+ * succeeded plus the last error encountered (so the caller can surface a
+ * partial/total failure to the user instead of silently shipping text-only).
  */
-export async function generatePostImages(agent: AgentContext, topic: string, max = 3): Promise<string[]> {
+export async function generatePostImages(
+  agent: AgentContext,
+  topic: string,
+  max = 3,
+): Promise<{ images: string[]; error: string | null }> {
   const prompts = await buildImagePrompts(agent, topic, max)
   const results: string[] = []
+  let lastError: string | null = null
   for (const prompt of prompts) {
     try {
       const { bytes, contentType } = await zenGenerateImage(prompt, {
@@ -140,9 +145,9 @@ export async function generatePostImages(agent: AgentContext, topic: string, max
         negativePrompt: "text, watermark, logo, letters, low quality, blurry, distorted",
       })
       results.push(await uploadImage(bytes, contentType))
-    } catch {
-      // Skip a failed image; keep the ones that worked.
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err)
     }
   }
-  return results
+  return { images: results, error: results.length === 0 ? lastError : null }
 }
