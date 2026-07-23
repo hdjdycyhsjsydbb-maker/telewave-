@@ -232,3 +232,36 @@ export const templates = pgTable('templates', {
   lastUsedAt: timestamp('lastUsedAt'),
   createdAt: timestamp('createdAt').notNull().defaultNow(),
 })
+
+// --- Workspace (Grok-style project folders + AI chat conversations) ---------
+
+// A project folder that groups conversations by business line / topic.
+export const workspaceProjects = pgTable('workspace_projects', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  name: text('name').notNull(),
+  // Optional per-project system prompt that steers every conversation inside it.
+  instructions: text('instructions'),
+  position: integer('position').notNull().default(0),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+})
+
+// A single chat thread (like a Grok "conversation") inside a project.
+export const workspaceConversations = pgTable('workspace_conversations', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  projectId: integer('projectId').notNull(),
+  title: text('title').notNull().default('新对话'),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+  updatedAt: timestamp('updatedAt').notNull().defaultNow(),
+})
+
+// A message within a conversation.
+export const workspaceMessages = pgTable('workspace_messages', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  conversationId: integer('conversationId').notNull(),
+  role: text('role').notNull(), // 'user' | 'assistant'
+  content: text('content').notNull(),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+})

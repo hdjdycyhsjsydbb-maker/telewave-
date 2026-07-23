@@ -11,6 +11,7 @@ import {
   Bot,
   BotMessageSquare,
   ChartColumn,
+  FolderKanban,
   Send,
   LogOut,
 } from "lucide-react"
@@ -20,7 +21,10 @@ import { cn } from "@/lib/utils"
 const navGroups = [
   {
     label: "AI 员工",
-    items: [{ href: "/agent", label: "AI 员工", icon: BotMessageSquare }],
+    items: [
+      { href: "/agent", label: "AI 员工", icon: BotMessageSquare },
+      { href: "/workspace", label: "工作区", icon: FolderKanban },
+    ],
   },
   {
     label: "内容运营",

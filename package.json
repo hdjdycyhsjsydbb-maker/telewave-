@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "^3.0.14",
+    "@ai-sdk/react": "^4.0.38",
     "@base-ui/react": "^1.5.0",
     "@vercel/analytics": "1.6.1",
     "@vercel/blob": "^2.6.1",
