@@ -27,7 +27,11 @@ export async function POST(req: Request) {
     return new Response("Unauthorized", { status: 401 })
   }
 
-  const { messages, conversationId }: { messages: UIMessage[]; conversationId: number } = await req.json()
+  const {
+    messages,
+    conversationId,
+    attachedContext,
+  }: { messages: UIMessage[]; conversationId: number; attachedContext?: string } = await req.json()
 
   // Verify the conversation belongs to the owner, and load its project prompt.
   const rows = await db
@@ -47,10 +51,17 @@ export async function POST(req: Request) {
     return new Response("Conversation not found", { status: 404 })
   }
 
+  // Attached document context is transient: injected into this turn's system
+  // prompt only, never persisted to the message history.
+  const trimmedContext = (attachedContext ?? "").trim().slice(0, 120_000)
+
   const system = [
     "你是用户工作区里的 AI 助手，帮助用户进行头脑风暴、构思选题、打磨文案和讨论策略。回答使用中文，简洁、有条理、可执行。",
     convo.projectName ? `当前项目：「${convo.projectName}」。` : "",
     convo.instructions ? `项目专属要求：${convo.instructions}` : "",
+    trimmedContext
+      ? `用户上传了以下参考文档，请结合其内容回答用户的问题：\n\n${trimmedContext}`
+      : "",
   ]
     .filter(Boolean)
     .join("\n")

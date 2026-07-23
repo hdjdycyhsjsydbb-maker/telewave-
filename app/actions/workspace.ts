@@ -3,7 +3,7 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
 import { db } from "@/lib/db"
-import { workspaceProjects, workspaceConversations, workspaceMessages } from "@/lib/db/schema"
+import { workspaceProjects, workspaceConversations, workspaceMessages, templates } from "@/lib/db/schema"
 import { OWNER_ID } from "@/lib/gate"
 
 async function getUserId() {
@@ -146,6 +146,61 @@ export async function deleteConversation(id: number) {
   await db
     .delete(workspaceConversations)
     .where(and(eq(workspaceConversations.id, id), eq(workspaceConversations.userId, userId)))
+  revalidatePath("/workspace")
+  return { ok: true as const }
+}
+
+// --- Material library (imported md/zip documents stored as templates) --------
+
+export type LibraryItem = {
+  id: number
+  title: string
+  content: string
+  category: string
+  createdAt: Date
+}
+
+/** All imported documents for the owner (the reusable material library). */
+export async function getLibrary(): Promise<LibraryItem[]> {
+  const userId = await getUserId()
+  const rows = await db
+    .select({
+      id: templates.id,
+      title: templates.title,
+      content: templates.content,
+      category: templates.category,
+      createdAt: templates.createdAt,
+    })
+    .from(templates)
+    .where(eq(templates.userId, userId))
+    .orderBy(desc(templates.createdAt))
+  return rows
+}
+
+/** Save a batch of parsed documents into the material library. */
+export async function importToLibrary(
+  category: string,
+  items: { title: string; content: string }[],
+) {
+  const userId = await getUserId()
+  const clean = items
+    .map((it) => ({
+      userId,
+      title: (it.title || "未命名文档").slice(0, 200),
+      content: it.content.trim(),
+      category: (category || "导入").slice(0, 60),
+    }))
+    .filter((it) => it.content.length > 0)
+
+  if (clean.length === 0) return { ok: false as const, error: "没有可导入的内容" }
+  await db.insert(templates).values(clean)
+  revalidatePath("/workspace")
+  return { ok: true as const, count: clean.length }
+}
+
+export async function deleteLibraryItem(id: number) {
+  const userId = await getUserId()
+  await db.delete(templates).where(and(eq(templates.id, id), eq(templates.userId, userId)))
   revalidatePath("/workspace")
   return { ok: true as const }
 }
