@@ -265,14 +265,3 @@ export const workspaceMessages = pgTable('workspace_messages', {
   content: text('content').notNull(),
   createdAt: timestamp('createdAt').notNull().defaultNow(),
 })
-
-// A reference document that belongs to a project. Every conversation inside the
-// project automatically uses these documents as context (Grok-style projects).
-export const workspaceDocuments = pgTable('workspace_documents', {
-  id: serial('id').primaryKey(),
-  userId: text('userId').notNull(),
-  projectId: integer('projectId').notNull(),
-  title: text('title').notNull(),
-  content: text('content').notNull(),
-  createdAt: timestamp('createdAt').notNull().defaultNow(),
-})
