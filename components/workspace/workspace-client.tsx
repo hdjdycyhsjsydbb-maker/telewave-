@@ -42,11 +42,11 @@ import {
   renameConversation,
   deleteConversation,
   getConversation,
-  getLibrary,
-  importToLibrary,
-  deleteLibraryItem,
+  getProjectDocuments,
+  importProjectDocuments,
+  deleteProjectDocument,
   type ProjectTree,
-  type LibraryItem,
+  type ProjectDocument,
 } from "@/app/actions/workspace"
 
 // A document attached to the current chat turn as extra context.
@@ -62,13 +62,7 @@ function toUIMessages(rows: DbMessage[]): UIMessage[] {
   }))
 }
 
-export function WorkspaceClient({
-  initialTree,
-  initialLibrary,
-}: {
-  initialTree: ProjectTree[]
-  initialLibrary: LibraryItem[]
-}) {
+export function WorkspaceClient({ initialTree }: { initialTree: ProjectTree[] }) {
   const router = useRouter()
   const tree = initialTree
   const [expanded, setExpanded] = useState<Set<number>>(
@@ -80,14 +74,9 @@ export function WorkspaceClient({
   const [loadingConvo, setLoadingConvo] = useState(false)
   const [, startTransition] = useTransition()
 
-  // Material library (imported docs) + the doc attached to the current chat.
-  const [library, setLibrary] = useState<LibraryItem[]>(initialLibrary)
-  const [libraryOpen, setLibraryOpen] = useState(false)
+  // The project whose knowledge-base panel is open, and the per-turn attachment.
+  const [docsProject, setDocsProject] = useState<ProjectTree | null>(null)
   const [attachment, setAttachment] = useState<Attachment | null>(null)
-
-  async function refreshLibrary() {
-    setLibrary(await getLibrary())
-  }
 
   function toggle(id: number) {
     setExpanded((prev) => {
@@ -131,22 +120,10 @@ export function WorkspaceClient({
             <FolderKanban className="size-4.5 text-primary" />
             <span className="text-sm font-semibold text-foreground">工作区</span>
           </div>
-          <div className="flex items-center gap-0.5">
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-8 gap-1 px-2 text-xs"
-              onClick={() => setLibraryOpen(true)}
-              title="素材库：导入并管理 md / zip 文档"
-            >
-              <Library className="size-4" />
-              素材库
-            </Button>
-            <Button size="sm" variant="ghost" className="h-8 gap-1 px-2 text-xs" onClick={handleNewProject}>
-              <Plus className="size-4" />
-              新建项目
-            </Button>
-          </div>
+          <Button size="sm" variant="ghost" className="h-8 gap-1 px-2 text-xs" onClick={handleNewProject}>
+            <Plus className="size-4" />
+            新建项目
+          </Button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-2">
@@ -170,6 +147,7 @@ export function WorkspaceClient({
                   onToggle={() => toggle(project.id)}
                   onOpenConversation={(cid) => openConversation(cid, project)}
                   onNewConversation={() => handleNewConversation(project)}
+                  onOpenDocs={() => setDocsProject(project)}
                   onChanged={() => router.refresh()}
                 />
               ))}
@@ -199,17 +177,11 @@ export function WorkspaceClient({
         )}
       </section>
 
-      {libraryOpen && (
-        <LibraryPanel
-          library={library}
-          defaultCategory={activeProject?.name ?? "导入"}
-          hasActiveChat={activeId != null}
-          onClose={() => setLibraryOpen(false)}
-          onChanged={refreshLibrary}
-          onInsert={(item) => {
-            setAttachment({ label: item.title, text: item.content })
-            setLibraryOpen(false)
-          }}
+      {docsProject && (
+        <ProjectDocsPanel
+          project={docsProject}
+          onClose={() => setDocsProject(null)}
+          onChanged={() => router.refresh()}
         />
       )}
     </div>
@@ -223,6 +195,7 @@ function ProjectNode({
   onToggle,
   onOpenConversation,
   onNewConversation,
+  onOpenDocs,
   onChanged,
 }: {
   project: ProjectTree
@@ -231,6 +204,7 @@ function ProjectNode({
   onToggle: () => void
   onOpenConversation: (id: number) => void
   onNewConversation: () => void
+  onOpenDocs: () => void
   onChanged: () => void
 }) {
   const [editing, setEditing] = useState(false)
@@ -280,7 +254,18 @@ function ProjectNode({
               className="min-w-0 flex-1 rounded border border-input bg-background px-1 py-0.5 text-sm text-foreground outline-none"
             />
           ) : (
-            <span className="truncate text-sm font-medium text-foreground">{project.name}</span>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-sm font-medium text-foreground">{project.name}</span>
+              {project.docCount > 0 && (
+                <span
+                  className="flex shrink-0 items-center gap-0.5 rounded-full bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+                  title={`${project.docCount} 个项目素材`}
+                >
+                  <FileText className="size-2.5" />
+                  {project.docCount}
+                </span>
+              )}
+            </span>
           )}
         </button>
         <DropdownMenu>
@@ -299,6 +284,10 @@ function ProjectNode({
             <DropdownMenuItem onClick={() => setShowInstr((v) => !v)}>
               <SlidersHorizontal className="mr-2 size-4" />
               项目指令
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={onOpenDocs}>
+              <Library className="mr-2 size-4" />
+              项目素材
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
@@ -672,25 +661,35 @@ function EmptyState({ hasProjects }: { hasProjects: boolean }) {
   )
 }
 
-// Slide-over panel to import and manage md/zip documents (material library).
-function LibraryPanel({
-  library,
-  defaultCategory,
-  hasActiveChat,
+// Slide-over panel to import and manage a single project's knowledge documents.
+// These docs are automatically used as context by every conversation in the project.
+function ProjectDocsPanel({
+  project,
   onClose,
   onChanged,
-  onInsert,
 }: {
-  library: LibraryItem[]
-  defaultCategory: string
-  hasActiveChat: boolean
+  project: ProjectTree
   onClose: () => void
   onChanged: () => void
-  onInsert: (item: LibraryItem) => void
 }) {
+  const [docs, setDocs] = useState<ProjectDocument[]>([])
+  const [loading, setLoading] = useState(true)
   const [importing, setImporting] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    let alive = true
+    getProjectDocuments(project.id).then((rows) => {
+      if (alive) {
+        setDocs(rows)
+        setLoading(false)
+      }
+    })
+    return () => {
+      alive = false
+    }
+  }, [project.id])
 
   async function handleImport(files: FileList | null) {
     if (!files || files.length === 0) return
@@ -709,9 +708,10 @@ function LibraryPanel({
         title: it.name,
         content: it.text,
       }))
-      const result = await importToLibrary(defaultCategory, items)
+      const result = await importProjectDocuments(project.id, items)
       if (result.ok) {
-        setNotice(`已导入 ${result.count} 个文档到「${defaultCategory}」`)
+        setNotice(`已导入 ${result.count} 个文档`)
+        setDocs(await getProjectDocuments(project.id))
         onChanged()
       } else {
         setNotice(result.error ?? "导入失败")
@@ -724,19 +724,28 @@ function LibraryPanel({
     }
   }
 
+  async function handleDelete(id: number) {
+    await deleteProjectDocument(id)
+    setDocs((prev) => prev.filter((d) => d.id !== id))
+    onChanged()
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
       {/* Backdrop */}
       <button
         className="absolute inset-0 bg-foreground/20 backdrop-blur-[1px]"
         onClick={onClose}
-        aria-label="关闭素材库"
+        aria-label="关闭项目素材"
       />
       <aside className="relative flex h-full w-full max-w-md flex-col border-l border-border bg-card shadow-xl">
         <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <Library className="size-4.5 text-primary" />
-            <span className="text-sm font-semibold text-foreground">素材库</span>
+          <div className="flex min-w-0 items-center gap-2">
+            <Library className="size-4.5 shrink-0 text-primary" />
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-foreground">项目素材</p>
+              <p className="truncate text-xs text-muted-foreground">{project.name}</p>
+            </div>
           </div>
           <button
             onClick={onClose}
@@ -760,37 +769,36 @@ function LibraryPanel({
             {importing ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
             导入 md / zip 文档
           </Button>
-          <p className="mt-2 text-xs text-muted-foreground">
-            支持 .md / .txt 文件，或包含文本的 .zip 压缩包（压缩包内的图片会被自动忽略）。导入后归类到「{defaultCategory}」。
+          <p className="mt-2 text-xs text-muted-foreground text-pretty">
+            支持 .md / .txt，或含文本的 .zip 压缩包（图片会被自动忽略）。导入后会自动作为本项目所有对话的背景知识。
           </p>
           {notice && <p className="mt-2 text-xs text-primary">{notice}</p>}
         </div>
 
         <div className="flex-1 overflow-y-auto p-3">
-          {library.length === 0 ? (
+          {loading ? (
+            <div className="flex items-center justify-center py-16">
+              <Loader2 className="size-5 animate-spin text-muted-foreground" />
+            </div>
+          ) : docs.length === 0 ? (
             <div className="flex flex-col items-center gap-2 px-4 py-16 text-center">
               <FileText className="size-8 text-muted-foreground" />
-              <p className="text-sm text-muted-foreground">还没有导入任何文档</p>
+              <p className="text-sm text-muted-foreground">本项目还没有素材文档</p>
             </div>
           ) : (
             <ul className="flex flex-col gap-2">
-              {library.map((item) => (
+              {docs.map((item) => (
                 <li key={item.id} className="rounded-lg border border-border bg-background p-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
                       <FileText className="mt-0.5 size-4 shrink-0 text-primary" />
                       <div className="min-w-0">
                         <p className="truncate text-sm font-medium text-foreground">{item.title}</p>
-                        <p className="text-xs text-muted-foreground">
-                          {item.category} · {item.content.length} 字
-                        </p>
+                        <p className="text-xs text-muted-foreground">{item.content.length} 字</p>
                       </div>
                     </div>
                     <button
-                      onClick={async () => {
-                        await deleteLibraryItem(item.id)
-                        onChanged()
-                      }}
+                      onClick={() => handleDelete(item.id)}
                       className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-destructive"
                       aria-label="删除文档"
                     >
@@ -800,17 +808,6 @@ function LibraryPanel({
                   <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
                     {item.content.slice(0, 160)}
                   </p>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="mt-2 h-7 gap-1.5 text-xs"
-                    disabled={!hasActiveChat}
-                    title={hasActiveChat ? "把该文档作为当前对话的参考" : "请先打开一个对话"}
-                    onClick={() => onInsert(item)}
-                  >
-                    <Paperclip className="size-3.5" />
-                    插入当前对话
-                  </Button>
                 </li>
               ))}
             </ul>

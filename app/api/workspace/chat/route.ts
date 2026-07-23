@@ -5,9 +5,14 @@ import {
   toUIMessageStream,
   type UIMessage,
 } from "ai"
-import { and, eq } from "drizzle-orm"
+import { and, desc, eq } from "drizzle-orm"
 import { db } from "@/lib/db"
-import { workspaceProjects, workspaceConversations, workspaceMessages } from "@/lib/db/schema"
+import {
+  workspaceProjects,
+  workspaceConversations,
+  workspaceMessages,
+  workspaceDocuments,
+} from "@/lib/db/schema"
 import { isAuthed, OWNER_ID } from "@/lib/gate"
 import { atlas, TEXT_MODEL } from "@/lib/ai"
 
@@ -37,6 +42,7 @@ export async function POST(req: Request) {
   const rows = await db
     .select({
       convoId: workspaceConversations.id,
+      projectId: workspaceConversations.projectId,
       title: workspaceConversations.title,
       instructions: workspaceProjects.instructions,
       projectName: workspaceProjects.name,
@@ -51,6 +57,32 @@ export async function POST(req: Request) {
     return new Response("Conversation not found", { status: 404 })
   }
 
+  // Project knowledge base: all documents imported into this project are used
+  // as background context for every conversation inside it (like Grok's files).
+  const docs = await db
+    .select({ title: workspaceDocuments.title, content: workspaceDocuments.content })
+    .from(workspaceDocuments)
+    .where(
+      and(
+        eq(workspaceDocuments.userId, OWNER_ID),
+        eq(workspaceDocuments.projectId, convo.projectId),
+      ),
+    )
+    .orderBy(desc(workspaceDocuments.createdAt))
+
+  let projectKnowledge = ""
+  if (docs.length > 0) {
+    let budget = 120_000
+    const chunks: string[] = []
+    for (const d of docs) {
+      if (budget <= 0) break
+      const piece = `## ${d.title}\n${d.content}`.slice(0, budget)
+      chunks.push(piece)
+      budget -= piece.length
+    }
+    projectKnowledge = chunks.join("\n\n")
+  }
+
   // Attached document context is transient: injected into this turn's system
   // prompt only, never persisted to the message history.
   const trimmedContext = (attachedContext ?? "").trim().slice(0, 120_000)
@@ -59,8 +91,11 @@ export async function POST(req: Request) {
     "你是用户工作区里的 AI 助手，帮助用户进行头脑风暴、构思选题、打磨文案和讨论策略。回答使用中文，简洁、有条理、可执行。",
     convo.projectName ? `当前项目：「${convo.projectName}」。` : "",
     convo.instructions ? `项目专属要求：${convo.instructions}` : "",
+    projectKnowledge
+      ? `以下是本项目的知识库文档，回答时请将其作为背景知识，并在相关时引用其中信息：\n\n${projectKnowledge}`
+      : "",
     trimmedContext
-      ? `用户上传了以下参考文档，请结合其内容回答用户的问题：\n\n${trimmedContext}`
+      ? `用户在本轮额外上传了以下参考文档，请优先结合其内容回答：\n\n${trimmedContext}`
       : "",
   ]
     .filter(Boolean)

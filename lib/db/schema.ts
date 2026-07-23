@@ -265,3 +265,15 @@ export const workspaceMessages = pgTable('workspace_messages', {
   content: text('content').notNull(),
   createdAt: timestamp('createdAt').notNull().defaultNow(),
 })
+
+// Project-level knowledge documents (imported md/zip). These are automatically
+// used as background context for every conversation inside the project —
+// mirroring Grok's per-project files.
+export const workspaceDocuments = pgTable('workspace_documents', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  projectId: integer('projectId').notNull(),
+  title: text('title').notNull(),
+  content: text('content').notNull(),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+})
