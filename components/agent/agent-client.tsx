@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useState, useEffect, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import Image from "next/image"
 import {
@@ -98,6 +98,20 @@ type Draft = {
 }
 
 type ChannelPost = { id: number; chatId: number; content: string; source: string }
+
+/**
+ * Renders a locale-formatted date/time only after the component mounts on the
+ * client. The server and the first client render both output the raw ISO-ish
+ * fallback, so there is no hydration mismatch from timezone/locale differences.
+ */
+function ClientTime({ value }: { value: Date | string }) {
+  const [text, setText] = useState<string | null>(null)
+  useEffect(() => {
+    setText(new Date(value).toLocaleString("zh-CN", { hour12: false }))
+  }, [value])
+  // Before mount, render nothing to keep server and client markup identical.
+  return <>{text ?? ""}</>
+}
 
 const ALL_MODES = [
   { value: "text", label: "纯文案", icon: FileText },
@@ -452,7 +466,7 @@ function ImportCard({ targets, posts }: { targets: Target[]; posts: ChannelPost[
         <p className="text-xs text-muted-foreground text-pretty">
           {mode === "single"
             ? "无论多少行、多少空行，整个输入框里的内容都会当成一条完整帖子导入。长帖子选这个。"
-            : "把多条帖子一起粘进来，每两条之间单独用一行「---」隔开。每条内部的换行和空行都会原样保留。"}
+            : "把多条帖子一起粘进来，每两条之间单独用一行「---���隔开。每条内部的换行和空行都会原样保留。"}
         </p>
       </div>
 
@@ -923,7 +937,7 @@ function Console({ agent, drafts }: { agent: Agent; drafts: Draft[] }) {
           </div>
           {agent.lastRunAt && (
             <div className="text-muted-foreground">
-              上次运行：{new Date(agent.lastRunAt).toLocaleString("zh-CN", { hour12: false })}
+              上次运行：<ClientTime value={agent.lastRunAt} />
             </div>
           )}
         </div>
@@ -1062,7 +1076,7 @@ function DraftCard({
         )}
         {draft.status === "published" && draft.publishedAt && (
           <span className="text-xs text-muted-foreground">
-            已发布 · {new Date(draft.publishedAt).toLocaleString("zh-CN", { hour12: false })}
+            已发布 · <ClientTime value={draft.publishedAt} />
           </span>
         )}
       </div>
