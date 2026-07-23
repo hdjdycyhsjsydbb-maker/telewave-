@@ -191,6 +191,9 @@ export const agents = pgTable('agents', {
   // Newline-separated promotional links the AI may occasionally weave into a
   // post's call-to-action. Empty = never add links.
   promoLinks: text('promoLinks'),
+  // Percent of planned posts that should be promotional (0-100). The rest are
+  // pure value/engagement content so the channel doesn't feel like spam.
+  promoRatio: integer('promoRatio').notNull().default(25),
   language: text('language').notNull().default('��文'),
   lastRunAt: timestamp('lastRunAt'),
   createdAt: timestamp('createdAt').notNull().defaultNow(),
@@ -202,6 +205,9 @@ export const drafts = pgTable('drafts', {
   userId: text('userId').notNull(),
   agentId: integer('agentId').notNull(),
   topic: text('topic'),
+  // Content classification: 'content' = pure value/engagement post (no promo),
+  // 'promo' = soft promotional post that weaves in a call-to-action + link.
+  kind: text('kind').notNull().default('content'),
   mode: text('mode').notNull().default('text'),
   content: text('content'),
   imageUrl: text('imageUrl'),
