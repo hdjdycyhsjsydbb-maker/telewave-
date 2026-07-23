@@ -4,13 +4,13 @@ import { runAgentOnce } from "@/app/actions/pipeline"
 export const dynamic = "force-dynamic"
 
 /**
- * Publish trigger. Meant to be called on a schedule by an external service
- * (e.g. cron-job.org) since Vercel's Hobby plan does not allow frequent crons.
+ * Publish trigger, run on a schedule by Vercel Cron (see vercel.json). Vercel's
+ * Hobby plan only allows a cron to run once per day, so this fires daily.
  *
- * Auth: if CRON_SECRET is set, the caller must supply it either as
- *   - an Authorization: Bearer <secret> header, or
- *   - a ?secret=<secret> query parameter (easier for simple cron services).
- * Both GET and POST are accepted so any scheduler can call it.
+ * Auth: Vercel Cron automatically sends `Authorization: Bearer <CRON_SECRET>`
+ * when CRON_SECRET is set in the project's env vars. A ?secret=<secret> query
+ * param is also accepted so you can trigger a run manually from the browser.
+ * Both GET and POST are accepted.
  */
 async function handle(req: Request) {
   const secret = process.env.CRON_SECRET
