@@ -119,6 +119,9 @@ export const posts = pgTable('posts', {
   chatId: bigint('chatId', { mode: 'number' }).notNull(),
   chatTitle: text('chatTitle'),
   content: text('content').notNull(),
+  // JSON array of private Blob pathnames for attached images (0-10). Sent as a
+  // single photo or an album when the scheduled post is delivered.
+  imageUrls: text('imageUrls'),
   // When to publish. Null means "send immediately".
   scheduledAt: timestamp('scheduledAt'),
   status: text('status').notNull().default('scheduled'), // 'scheduled' | 'sent' | 'failed'
@@ -188,7 +191,7 @@ export const agents = pgTable('agents', {
   // Newline-separated promotional links the AI may occasionally weave into a
   // post's call-to-action. Empty = never add links.
   promoLinks: text('promoLinks'),
-  language: text('language').notNull().default('中文'),
+  language: text('language').notNull().default('��文'),
   lastRunAt: timestamp('lastRunAt'),
   createdAt: timestamp('createdAt').notNull().defaultNow(),
 })

@@ -1,0 +1,55 @@
+import "server-only"
+import { get } from "@vercel/blob"
+import { sendMessage, sendPhotoBytes, sendMediaGroupBytes, type TelegramResult } from "@/lib/telegram"
+
+/** Parse a stored imageUrls JSON string into a clean pathname array. */
+export function parseImageUrls(imageUrls: string | null, fallback?: string | null): string[] {
+  let paths: string[] = []
+  if (imageUrls) {
+    try {
+      const parsed = JSON.parse(imageUrls)
+      if (Array.isArray(parsed)) paths = parsed.filter((p) => typeof p === "string" && p)
+    } catch {
+      paths = []
+    }
+  }
+  if (paths.length === 0 && fallback) paths = [fallback]
+  return paths
+}
+
+/**
+ * Deliver a message to Telegram, automatically choosing text / single photo /
+ * album based on how many images are attached. Images are private Blob
+ * pathnames whose bytes are streamed and uploaded to Telegram directly.
+ */
+export async function deliverContent(
+  token: string,
+  chatId: string | number,
+  content: string,
+  imageUrls: string | null,
+  fallbackImage?: string | null,
+): Promise<TelegramResult<{ message_id: number }>> {
+  const pathnames = parseImageUrls(imageUrls, fallbackImage)
+
+  // Fetch bytes for each image from the private Blob store.
+  const photos: { bytes: Uint8Array; filename: string }[] = []
+  for (const p of pathnames) {
+    const blob = await get(p, { access: "private" })
+    if (blob) {
+      const bytes = new Uint8Array(await new Response(blob.stream).arrayBuffer())
+      photos.push({ bytes, filename: p.split("/").pop() || "image.png" })
+    }
+  }
+
+  if (photos.length > 1) {
+    return sendMediaGroupBytes(token, chatId, photos, content || undefined)
+  }
+  if (photos.length === 1) {
+    return sendPhotoBytes(token, chatId, photos[0].bytes, photos[0].filename, content || undefined)
+  }
+  if (pathnames.length > 0) {
+    // Images were expected but none could be read from Blob.
+    return { ok: false, error: "配图读取失败" }
+  }
+  return sendMessage(token, chatId, content)
+}

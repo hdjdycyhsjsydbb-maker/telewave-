@@ -13,9 +13,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Plus, ChevronLeft, ChevronRight, Clock, Sparkles, Send, Trash2, X } from "lucide-react"
+import Image from "next/image"
+import { Plus, ChevronLeft, ChevronRight, Clock, Sparkles, Send, Trash2, X, ImageIcon, Loader2 } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { createPost, publishNow, deletePost } from "@/app/actions/posts"
+import { createPost, publishNow, deletePost, generateImagesForPost } from "@/app/actions/posts"
 
 export type CalendarChat = {
   id: number
@@ -30,6 +31,7 @@ export type CalendarPost = {
   chatId: number
   chatTitle: string | null
   content: string
+  imageUrls: string | null
   scheduledAt: string | null
   status: string
   sentAt: string | null
@@ -60,6 +62,17 @@ function startOfWeek(base: Date) {
 
 const dayLabels = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
 
+/** Count attached images from a post's stored imageUrls JSON. */
+function imageCountOf(imageUrls: string | null): number {
+  if (!imageUrls) return 0
+  try {
+    const parsed = JSON.parse(imageUrls)
+    return Array.isArray(parsed) ? parsed.filter((p) => typeof p === "string" && p).length : 0
+  } catch {
+    return 0
+  }
+}
+
 function StatusPill({ status }: { status: string }) {
   const map: Record<string, { label: string; className: string }> = {
     scheduled: { label: "已排期", className: "bg-accent text-accent-foreground" },
@@ -83,6 +96,10 @@ export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts:
   const [content, setContent] = useState("")
   const [when, setWhen] = useState("")
   const [error, setError] = useState<string | null>(null)
+  const [imageCount, setImageCount] = useState(1)
+  const [images, setImages] = useState<string[]>([])
+  const [genImages, startGenImages] = useTransition()
+  const [imageError, setImageError] = useState<string | null>(null)
 
   const weekStart = useMemo(() => {
     const s = startOfWeek(new Date())
@@ -128,6 +145,22 @@ export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts:
   const sentCount = posts.filter((p) => p.status === "sent").length
   const chatCount = new Set(posts.map((p) => p.chatId)).size
 
+  function handleGenerateImages() {
+    setImageError(null)
+    if (!content.trim()) {
+      setImageError("请先填写内容，AI 才能据此配图")
+      return
+    }
+    startGenImages(async () => {
+      const res = await generateImagesForPost(content, imageCount)
+      if (!res.ok) {
+        setImageError(res.error)
+        return
+      }
+      setImages(res.images)
+    })
+  }
+
   function handleCreate() {
     setError(null)
     const chat = chats.find((c) => String(c.id) === chatId)
@@ -140,6 +173,7 @@ export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts:
         chatId: chat.chatId,
         chatTitle: chat.title ?? undefined,
         content,
+        imageUrls: images.length > 0 ? images : null,
         scheduledAt: new Date(when).toISOString(),
       })
       if (!res.ok) {
@@ -148,6 +182,8 @@ export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts:
       }
       setContent("")
       setWhen("")
+      setImages([])
+      setImageError(null)
       setComposing(false)
     })
   }
@@ -209,6 +245,67 @@ export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts:
             <div>
               <label className="mb-1.5 block text-sm font-medium">内容</label>
               <Textarea rows={4} value={content} onChange={(e) => setContent(e.target.value)} placeholder="输入要发布到频道的内容…" />
+            </div>
+
+            <div className="flex flex-col gap-2 rounded-lg border border-border p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-medium">配图</span>
+                <div className="flex gap-1">
+                  {[1, 2, 3].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setImageCount(n)}
+                      className={cn(
+                        "rounded-md border px-2.5 py-1 text-xs transition-colors",
+                        imageCount === n
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border text-muted-foreground hover:bg-secondary",
+                      )}
+                    >
+                      {n} 张
+                    </button>
+                  ))}
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5"
+                  onClick={handleGenerateImages}
+                  disabled={genImages || !content.trim()}
+                >
+                  {genImages ? <Loader2 className="size-3.5 animate-spin" /> : <ImageIcon className="size-3.5" />}
+                  {genImages ? "生成中…" : "AI 生成配图"}
+                </Button>
+                {images.length > 0 ? (
+                  <button
+                    type="button"
+                    className="text-xs text-muted-foreground hover:text-destructive"
+                    onClick={() => setImages([])}
+                  >
+                    清除
+                  </button>
+                ) : null}
+              </div>
+              {images.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {images.map((p, i) => (
+                    <div key={p} className="relative aspect-video w-24 overflow-hidden rounded-md border border-border">
+                      <Image
+                        src={`/api/media?pathname=${encodeURIComponent(p)}`}
+                        alt={`配图 ${i + 1}`}
+                        fill
+                        className="object-cover"
+                        unoptimized
+                      />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">可选。多张配图会以相册形式随帖子一起发布。</p>
+              )}
+              {imageError ? <p className="text-xs text-destructive">{imageError}</p> : null}
             </div>
             {error ? <p className="text-sm text-destructive">{error}</p> : null}
             <div className="flex items-center gap-2">
@@ -274,6 +371,15 @@ export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts:
                               {time}
                             </div>
                             <p className="mt-1 line-clamp-2 text-xs font-medium leading-snug">{p.content}</p>
+                            {(() => {
+                              const n = imageCountOf(p.imageUrls)
+                              return n > 0 ? (
+                                <span className="mt-1 inline-flex items-center gap-0.5 text-[10px] text-muted-foreground">
+                                  <ImageIcon className="size-3" />
+                                  {n} 图
+                                </span>
+                              ) : null
+                            })()}
                             <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{p.chatTitle}</p>
                             <div className="mt-1.5 flex items-center justify-between">
                               <StatusPill status={p.status} />

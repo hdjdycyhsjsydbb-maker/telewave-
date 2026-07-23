@@ -18,6 +18,7 @@ export default async function CalendarPage() {
     chatId: p.chatId,
     chatTitle: p.chatTitle,
     content: p.content,
+    imageUrls: p.imageUrls,
     scheduledAt: p.scheduledAt ? new Date(p.scheduledAt).toISOString() : null,
     status: p.status,
     sentAt: p.sentAt ? new Date(p.sentAt).toISOString() : null,
