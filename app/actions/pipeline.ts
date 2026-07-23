@@ -7,8 +7,25 @@ import { agents, drafts, bots, events, channelPosts } from "@/lib/db/schema"
 import { OWNER_ID } from "@/lib/gate"
 import { hasAtlasKey } from "@/lib/ai"
 import { get } from "@vercel/blob"
-import { planTopics, generateCaption, generatePostImage, type AgentContext } from "@/lib/generate"
-import { sendMessage, sendPhotoBytes } from "@/lib/telegram"
+import { planTopics, generateCaption, generatePostImages, type AgentContext } from "@/lib/generate"
+import { sendMessage, sendPhotoBytes, sendMediaGroupBytes } from "@/lib/telegram"
+
+/** Parse the stored newline-separated promo links into a clean list. */
+function parsePromoLinks(raw: string | null): string[] {
+  if (!raw) return []
+  return raw
+    .split("\n")
+    .map((s) => s.trim())
+    .filter((s) => /^https?:\/\//i.test(s) || s.startsWith("t.me/") || s.startsWith("@"))
+}
+
+/** Decide, per post, whether to attach a promo link (~45% of posts) and which. */
+function pickPromoLink(raw: string | null): string | null {
+  const links = parsePromoLinks(raw)
+  if (links.length === 0) return null
+  if (Math.random() > 0.45) return null
+  return links[Math.floor(Math.random() * links.length)]
+}
 
 async function getUserId() {
   return OWNER_ID
@@ -99,15 +116,22 @@ export async function generateDraft(draftId: number) {
   try {
     const topic = row.topic ?? agent.name
     const samples = await getStyleSamples(userId, agent)
-    const content = await generateCaption(ctx(agent, samples), topic)
-    let imageUrl: string | null = null
+    const promoLink = pickPromoLink(agent.promoLinks)
+    const content = await generateCaption(ctx(agent, samples), topic, promoLink)
+    let images: string[] = []
     if (NEEDS_IMAGE.has(row.mode)) {
-      imageUrl = await generatePostImage(ctx(agent, samples), topic)
+      images = await generatePostImages(ctx(agent, samples), topic, agent.maxImages)
     }
     const note = NEEDS_VIDEO.has(row.mode) ? "视频生成暂未启用（当前 AI 服务不支持），已生成其余内容" : null
     await db
       .update(drafts)
-      .set({ content, imageUrl, status: "ready", error: note })
+      .set({
+        content,
+        imageUrl: images[0] ?? null,
+        imageUrls: images.length > 0 ? JSON.stringify(images) : null,
+        status: "ready",
+        error: note,
+      })
       .where(eq(drafts.id, draftId))
     revalidatePath("/agent")
     return { ok: true as const }
@@ -133,19 +157,39 @@ export async function publishDraft(draftId: number) {
     return { ok: false as const, error: "请先在设定里选择要发布的目标频道 / 群" }
   }
   const bot = (await db.select().from(bots).where(eq(bots.id, agent.botId)).limit(1))[0]
-  if (!bot) return { ok: false as const, error: "机器人不存在，请重新连接" }
+  if (!bot) return { ok: false as const, error: "机器人不存在，请重新��接" }
+
+  // Resolve all image pathnames (multi-image posts use imageUrls JSON; older
+  // single-image drafts fall back to imageUrl).
+  let pathnames: string[] = []
+  if (row.imageUrls) {
+    try {
+      const parsed = JSON.parse(row.imageUrls)
+      if (Array.isArray(parsed)) pathnames = parsed.filter((p) => typeof p === "string")
+    } catch {
+      pathnames = []
+    }
+  }
+  if (pathnames.length === 0 && row.imageUrl) pathnames = [row.imageUrl]
+
+  // Fetch bytes for each image from the private Blob store.
+  const photos: { bytes: Uint8Array; filename: string }[] = []
+  for (const p of pathnames) {
+    const blob = await get(p, { access: "private" })
+    if (blob) {
+      const bytes = new Uint8Array(await new Response(blob.stream).arrayBuffer())
+      photos.push({ bytes, filename: p.split("/").pop() || "image.png" })
+    }
+  }
 
   let res
-  if (row.imageUrl) {
-    // imageUrl holds a private Blob pathname; fetch bytes and upload to Telegram.
-    const blob = await get(row.imageUrl, { access: "private" })
-    if (!blob) {
-      res = { ok: false as const, error: "配图读取失败" }
-    } else {
-      const bytes = new Uint8Array(await new Response(blob.stream).arrayBuffer())
-      const filename = row.imageUrl.split("/").pop() || "image.png"
-      res = await sendPhotoBytes(bot.token, agent.chatId, bytes, filename, row.content ?? undefined)
-    }
+  if (photos.length > 1) {
+    res = await sendMediaGroupBytes(bot.token, agent.chatId, photos, row.content ?? undefined)
+  } else if (photos.length === 1) {
+    res = await sendPhotoBytes(bot.token, agent.chatId, photos[0].bytes, photos[0].filename, row.content ?? undefined)
+  } else if (pathnames.length > 0) {
+    // Images were expected but none could be read.
+    res = { ok: false as const, error: "配图读取失败" }
   } else {
     res = await sendMessage(bot.token, agent.chatId, row.content ?? "")
   }

@@ -48,6 +48,8 @@ export type AgentInput = {
   chatId: number | null
   autopilot: boolean
   useChannelStyle: boolean
+  maxImages: number
+  promoLinks: string
   language: string
 }
 
@@ -87,6 +89,8 @@ export async function saveAgent(input: AgentInput) {
     chatTitle,
     autopilot: input.autopilot,
     useChannelStyle: input.useChannelStyle,
+    maxImages: Math.max(1, Math.min(3, input.maxImages || 3)),
+    promoLinks: input.promoLinks.trim() || null,
     language: input.language,
   }
 

@@ -45,6 +45,46 @@ export async function sendPhotoBytes(
   }
 }
 
+/** Send 2-10 photos as a single album (media group) by uploading raw bytes.
+ * The caption is attached to the first photo, matching Telegram's album UX.
+ * Returns the first message's id. */
+export async function sendMediaGroupBytes(
+  token: string,
+  chatId: string | number,
+  photos: { bytes: Uint8Array; filename: string }[],
+  caption?: string,
+): Promise<TelegramResult<{ message_id: number }>> {
+  try {
+    const form = new FormData()
+    form.append("chat_id", String(chatId))
+    const media = photos.slice(0, 10).map((p, i) => ({
+      type: "photo",
+      media: `attach://photo${i}`,
+      ...(i === 0 && caption ? { caption } : {}),
+    }))
+    form.append("media", JSON.stringify(media))
+    photos.slice(0, 10).forEach((p, i) => {
+      form.append(`photo${i}`, new Blob([p.bytes as BlobPart]), p.filename)
+    })
+    const res = await fetch(`${API_BASE}/bot${token}/sendMediaGroup`, {
+      method: "POST",
+      body: form,
+      cache: "no-store",
+    })
+    const data = (await res.json()) as {
+      ok: boolean
+      result?: { message_id: number }[]
+      description?: string
+    }
+    if (!data.ok || !data.result || data.result.length === 0) {
+      return { ok: false, error: data.description || "Telegram 发送相册失败" }
+    }
+    return { ok: true, result: { message_id: data.result[0].message_id } }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "网络错误" }
+  }
+}
+
 export type TelegramBotInfo = {
   id: number
   is_bot: boolean

@@ -183,6 +183,11 @@ export const agents = pgTable('agents', {
   // When true, planning + caption + image generation reference the channel's
   // real captured/imported posts so output matches the existing style.
   useChannelStyle: boolean('useChannelStyle').notNull().default(true),
+  // Max images to attach to an image post (AI picks 1..maxImages per post).
+  maxImages: integer('maxImages').notNull().default(3),
+  // Newline-separated promotional links the AI may occasionally weave into a
+  // post's call-to-action. Empty = never add links.
+  promoLinks: text('promoLinks'),
   language: text('language').notNull().default('中文'),
   lastRunAt: timestamp('lastRunAt'),
   createdAt: timestamp('createdAt').notNull().defaultNow(),
@@ -197,6 +202,9 @@ export const drafts = pgTable('drafts', {
   mode: text('mode').notNull().default('text'),
   content: text('content'),
   imageUrl: text('imageUrl'),
+  // JSON array of blob pathnames when a post has multiple images (1-3).
+  // imageUrl always mirrors the first entry for backward compatibility.
+  imageUrls: text('imageUrls'),
   videoUrl: text('videoUrl'),
   // 'planned' | 'generating' | 'ready' | 'published' | 'failed'
   status: text('status').notNull().default('planned'),

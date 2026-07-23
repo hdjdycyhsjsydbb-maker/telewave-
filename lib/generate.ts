@@ -53,8 +53,16 @@ ${agent.topics ? `重点主题：${agent.topics}` : ""}
     .slice(0, count)
 }
 
-/** Generate the post caption for a topic. */
-export async function generateCaption(agent: AgentContext, topic: string): Promise<string> {
+/** Generate the post caption for a topic. When promoLink is provided, weave a
+ * short, natural call-to-action with that exact link at the end. */
+export async function generateCaption(
+  agent: AgentContext,
+  topic: string,
+  promoLink?: string | null,
+): Promise<string> {
+  const promoLine = promoLink
+    ? `\n- 在结尾自然地加一句简短的引导语（行动号召），并附上这个推广链接（原样输出，不要改写、不要用 markdown 包裹）：${promoLink}`
+    : ""
   const { text } = await generateText({
     model: atlas(TEXT_MODEL),
     prompt: `根据账号设定，为下面的选题写一条可直接发布的社媒帖子文案。
@@ -69,44 +77,43 @@ export async function generateCaption(agent: AgentContext, topic: string): Promi
 - 直接输出正文，不要标题、不要"文案："之类的前缀
 - 适合 Telegram 频道阅读，可用换行和少量 emoji
 - 若上面提供了真实帖子，请贴合它们的排版、句式、开头方式和 emoji 使用习惯
-- 结尾可加 1-3 个相关话题标签
+- 结尾可加 1-3 个相关话题标签${promoLine}
 - 控制在 280 字以内`,
   })
   return text.trim()
 }
 
-/** Turn a (possibly Chinese) topic into a concise English image prompt.
- * Image models produce noticeably better results from English prompts. */
-async function buildImagePrompt(agent: AgentContext, topic: string): Promise<string> {
+/** Turn a (possibly Chinese) topic into 1..max concise English image prompts,
+ * one per distinct illustration. Image models produce noticeably better results
+ * from English prompts. The AI decides how many images suit the topic. */
+async function buildImagePrompts(agent: AgentContext, topic: string, max: number): Promise<string[]> {
+  const cap = Math.max(1, Math.min(max, 3))
+  const fallback = [`Clean modern social media illustration about "${topic}", eye-catching, professional, no text overlay.`]
   try {
     const { text } = await generateText({
       model: atlas(TEXT_MODEL),
-      prompt: `Write a single concise English image-generation prompt (one line, <60 words) for a social media post illustration.
+      prompt: `Write between 1 and ${cap} concise English image-generation prompts for a social media post. Decide how many images (1-${cap}) best suit the topic — use several only if they add distinct value (e.g. steps, comparisons, multiple products).
 Account persona: ${agent.persona}
 Post topic: ${topic}
-Requirements: describe subject, style, composition, lighting. Clean, modern, eye-catching. No text or letters in the image. Output ONLY the prompt, no quotes or explanation.`,
+Each prompt: one line, <60 words, describe subject, style, composition, lighting; clean, modern, eye-catching; no text or letters in the image; the images should feel like a coherent set.
+Output ONLY a JSON array of strings, e.g. ["prompt 1","prompt 2"]. No explanation.`,
     })
-    const line = text.trim().replace(/^["']|["']$/g, "")
-    if (line) return line
+    const arr = extractJson<string[]>(text)
+    if (Array.isArray(arr)) {
+      const cleaned = arr
+        .filter((s) => typeof s === "string" && s.trim())
+        .map((s) => s.trim().replace(/^["']|["']$/g, ""))
+        .slice(0, cap)
+      if (cleaned.length > 0) return cleaned
+    }
   } catch {
     // fall through to a safe default
   }
-  return `Clean modern social media illustration about "${topic}", eye-catching, professional, no text overlay.`
+  return fallback
 }
 
-/**
- * Generate an image for a topic via ZenCreator (GENERAL_SFW model) and upload it
- * to the (private) Blob store. Returns the blob pathname, which is served in-app
- * via /api/media and sent to Telegram as raw bytes (Telegram cannot authenticate
- * against a private store).
- */
-export async function generatePostImage(agent: AgentContext, topic: string): Promise<string> {
-  const prompt = await buildImagePrompt(agent, topic)
-  const { bytes, contentType } = await zenGenerateImage(prompt, {
-    ratio: "16:9",
-    negativePrompt: "text, watermark, logo, letters, low quality, blurry, distorted",
-  })
-
+/** Upload one generated image's bytes to the private Blob store, return pathname. */
+async function uploadImage(bytes: Uint8Array, contentType: string): Promise<string> {
   const ext = contentType.includes("jpeg") || contentType.includes("jpg") ? "jpg" : "png"
   const blob = await put(
     `agent-posts/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`,
@@ -115,4 +122,27 @@ export async function generatePostImage(agent: AgentContext, topic: string): Pro
   )
   // Store the pathname (not the URL) — private blob URLs are not directly usable.
   return blob.pathname
+}
+
+/**
+ * Generate 1..max images for a topic via ZenCreator and upload each to the
+ * (private) Blob store. Returns an array of blob pathnames (served in-app via
+ * /api/media and sent to Telegram as raw bytes). Individual failures are
+ * skipped so a post still gets whatever images succeeded.
+ */
+export async function generatePostImages(agent: AgentContext, topic: string, max = 3): Promise<string[]> {
+  const prompts = await buildImagePrompts(agent, topic, max)
+  const results: string[] = []
+  for (const prompt of prompts) {
+    try {
+      const { bytes, contentType } = await zenGenerateImage(prompt, {
+        ratio: "16:9",
+        negativePrompt: "text, watermark, logo, letters, low quality, blurry, distorted",
+      })
+      results.push(await uploadImage(bytes, contentType))
+    } catch {
+      // Skip a failed image; keep the ones that worked.
+    }
+  }
+  return results
 }

@@ -58,6 +58,8 @@ type Agent = {
   chatId: number | null
   autopilot: boolean
   useChannelStyle: boolean
+  maxImages: number
+  promoLinks: string | null
   language: string
   chatTitle: string | null
   lastRunAt: Date | null
@@ -87,6 +89,7 @@ type Draft = {
   mode: string
   content: string | null
   imageUrl: string | null
+  imageUrls: string | null
   status: string
   error: string | null
   publishedAt: Date | null
@@ -497,6 +500,8 @@ function SetupForm({
   const [chatId, setChatId] = useState<string>(agent?.chatId != null ? String(agent.chatId) : "")
   const [language, setLanguage] = useState(agent?.language ?? "中文")
   const [useChannelStyle, setUseChannelStyle] = useState(agent?.useChannelStyle ?? true)
+  const [maxImages, setMaxImages] = useState(agent?.maxImages ?? 3)
+  const [promoLinks, setPromoLinks] = useState(agent?.promoLinks ?? "")
   const [error, setError] = useState<string | null>(null)
   const [pending, start] = useTransition()
 
@@ -536,6 +541,8 @@ function SetupForm({
       chatId: chatId ? Number(chatId) : null,
       autopilot: agent?.autopilot ?? false,
       useChannelStyle,
+      maxImages,
+      promoLinks,
       language,
     }
     start(async () => {
@@ -707,6 +714,40 @@ function SetupForm({
             </span>
           </div>
           <Switch checked={useChannelStyle} onCheckedChange={setUseChannelStyle} />
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <label className="text-sm font-medium text-foreground">每帖配图数量（上限）</label>
+          <div className="flex gap-2">
+            {[1, 2, 3].map((n) => (
+              <Button
+                key={n}
+                type="button"
+                variant={maxImages === n ? "default" : "secondary"}
+                size="sm"
+                className="flex-1"
+                onClick={() => setMaxImages(n)}
+              >
+                最多 {n} 张
+              </Button>
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground text-pretty">
+            带图模式下，AI 会根据选题自动决定用 1 到 {maxImages} 张图（多图以相册形式发布）。
+          </p>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <label className="text-sm font-medium text-foreground">推广链接（可选）</label>
+          <Textarea
+            value={promoLinks}
+            onChange={(e) => setPromoLinks(e.target.value)}
+            rows={3}
+            placeholder={"每行一个链接，例如：\nhttps://your-site.com/vip\nhttps://t.me/your_channel"}
+          />
+          <p className="text-xs text-muted-foreground text-pretty">
+            填写后，AI 会在部分帖子结尾自然地加入其中一个链接作为行动号召；留空则不加任何链接。
+          </p>
         </div>
       </Card>
 
@@ -897,11 +938,37 @@ function DraftCard({
         </button>
       </div>
 
-      {draft.imageUrl && (
-        <div className="relative aspect-video w-full max-w-sm overflow-hidden rounded-lg border border-border">
-          <Image src={`/api/media?pathname=${encodeURIComponent(draft.imageUrl)}`} alt={draft.topic ?? "配图"} fill className="object-cover" unoptimized />
-        </div>
-      )}
+      {(() => {
+        let imgs: string[] = []
+        if (draft.imageUrls) {
+          try {
+            const parsed = JSON.parse(draft.imageUrls)
+            if (Array.isArray(parsed)) imgs = parsed.filter((p) => typeof p === "string")
+          } catch {
+            imgs = []
+          }
+        }
+        if (imgs.length === 0 && draft.imageUrl) imgs = [draft.imageUrl]
+        if (imgs.length === 0) return null
+        return (
+          <div className="flex flex-wrap gap-2">
+            {imgs.map((p, i) => (
+              <div
+                key={p}
+                className="relative aspect-video w-full max-w-[180px] overflow-hidden rounded-lg border border-border"
+              >
+                <Image
+                  src={`/api/media?pathname=${encodeURIComponent(p)}`}
+                  alt={`${draft.topic ?? "配图"} ${i + 1}`}
+                  fill
+                  className="object-cover"
+                  unoptimized
+                />
+              </div>
+            ))}
+          </div>
+        )
+      })()}
 
       {draft.content && (
         <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/90">{draft.content}</p>
