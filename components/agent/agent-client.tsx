@@ -259,7 +259,7 @@ function AnalyzeCard({
 
       {total === 0 ? (
         <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
-          还没有捕获到频道内容。请把机器人设为频道管理员，之后在频道里发布几条帖子——系统会自动收集，再回来分析。
+          还没有捕获到频道内容。请把机器人设为频道管理员，之后在频道里发布几条���子——系统会自动收集，再回来分析。
           <span className="mt-1 block text-xs">（Telegram 限制：机器人无法读取加入前的历史消息。）</span>
         </div>
       ) : (
@@ -655,7 +655,7 @@ function SetupForm({
             rows={5}
             placeholder="描述这个 AI 员工是谁、为哪个账号服务、目标受众、内容方向、要达成的目标。例如：你是一个专注 AI 前沿资讯的频道主理人，面向中文科技爱好者，每天分享最新 AI 产品、通俗解读趋势，语气专业但接地气，目标是把频道做成大家追更 AI 动态的第一站。"
           />
-          <p className="text-xs text-muted-foreground">这是驱动所有规划与生成的核心，写得越具体，产出越贴合你的需求。</p>
+          <p className="text-xs text-muted-foreground">这���驱动所有规划与生成的核心，写得越具体，产出越贴合你的需求。</p>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
@@ -863,7 +863,11 @@ function Console({ agent, drafts }: { agent: Agent; drafts: Draft[] }) {
     })
   }
 
-  function run(label: string, fn: () => Promise<{ ok: boolean; error?: string; skipped?: string }>) {
+  function run(
+    label: string,
+    fn: () => Promise<{ ok: boolean; error?: string; skipped?: string }>,
+    onDone?: (res: { ok: boolean; error?: string; skipped?: string }) => void,
+  ) {
     setBusy(label)
     setNotice(null)
     start(async () => {
@@ -871,6 +875,7 @@ function Console({ agent, drafts }: { agent: Agent; drafts: Draft[] }) {
       setBusy(null)
       if (!res.ok) setNotice(res.error ?? "操作失败")
       else if (res.skipped) setNotice(res.skipped)
+      onDone?.(res)
       router.refresh()
     })
   }
@@ -993,8 +998,19 @@ function DraftCard({
 }: {
   draft: Draft
   pending: boolean
-  onRun: (label: string, fn: () => Promise<{ ok: boolean; error?: string }>) => void
+  onRun: (
+    label: string,
+    fn: () => Promise<{ ok: boolean; error?: string; skipped?: string }>,
+    onDone?: (res: { ok: boolean; error?: string; skipped?: string }) => void,
+  ) => void
 }) {
+  const [actionError, setActionError] = useState<string | null>(null)
+  const handle = (label: string, fn: () => Promise<{ ok: boolean; error?: string; skipped?: string }>) => {
+    setActionError(null)
+    onRun(label, fn, (res) => {
+      if (!res.ok) setActionError(res.error ?? "操作失败")
+    })
+  }
   return (
     <Card className="flex flex-col gap-3 p-5">
       <div className="flex items-start justify-between gap-3">
@@ -1056,28 +1072,36 @@ function DraftCard({
 
       {draft.error && <p className="text-xs text-chart-4">{draft.error}</p>}
 
-      <div className="flex flex-wrap gap-2 border-t border-border pt-3">
-        {(draft.status === "planned" || draft.status === "failed") && (
-          <Button size="sm" variant="outline" disabled={pending} onClick={() => onRun("gen" + draft.id, () => generateDraft(draft.id))}>
-            <Sparkles className="mr-1.5 size-4" />
-            生成内容
-          </Button>
-        )}
-        {draft.status === "ready" && (
-          <>
-            <Button size="sm" disabled={pending} onClick={() => onRun("pub" + draft.id, () => publishDraft(draft.id))}>
-              <Send className="mr-1.5 size-4" />
-              发布
+      <div className="flex flex-col gap-2 border-t border-border pt-3">
+        <div className="flex flex-wrap gap-2">
+          {(draft.status === "planned" || draft.status === "failed") && (
+            <Button size="sm" variant="outline" disabled={pending} onClick={() => handle("gen" + draft.id, () => generateDraft(draft.id))}>
+              <Sparkles className="mr-1.5 size-4" />
+              生成内容
             </Button>
-            <Button size="sm" variant="outline" disabled={pending} onClick={() => onRun("regen" + draft.id, () => generateDraft(draft.id))}>
-              重新生成
-            </Button>
-          </>
-        )}
-        {draft.status === "published" && draft.publishedAt && (
-          <span className="text-xs text-muted-foreground">
-            已发布 · <ClientTime value={draft.publishedAt} />
-          </span>
+          )}
+          {draft.status === "ready" && (
+            <>
+              <Button size="sm" disabled={pending} onClick={() => handle("pub" + draft.id, () => publishDraft(draft.id))}>
+                <Send className="mr-1.5 size-4" />
+                发布
+              </Button>
+              <Button size="sm" variant="outline" disabled={pending} onClick={() => handle("regen" + draft.id, () => generateDraft(draft.id))}>
+                重新生成
+              </Button>
+            </>
+          )}
+          {draft.status === "published" && draft.publishedAt && (
+            <span className="text-xs text-muted-foreground">
+              已发布 · <ClientTime value={draft.publishedAt} />
+            </span>
+          )}
+        </div>
+        {actionError && (
+          <p className="flex items-start gap-1.5 text-xs text-destructive">
+            <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+            <span>{actionError}</span>
+          </p>
         )}
       </div>
     </Card>
