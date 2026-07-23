@@ -701,7 +701,6 @@ function LibraryPanel({
       Array.from(files).forEach((f) => fd.append("files", f))
       const res = await fetch("/api/workspace/upload", { method: "POST", body: fd })
       const data = await res.json()
-      console.log("[v0] upload response:", res.status, data)
       if (!res.ok) {
         setNotice(data.error ?? "解析失败")
         return
@@ -710,17 +709,14 @@ function LibraryPanel({
         title: it.name,
         content: it.text,
       }))
-      console.log("[v0] importing items:", items.length)
       const result = await importToLibrary(defaultCategory, items)
-      console.log("[v0] import result:", result)
       if (result.ok) {
         setNotice(`已导入 ${result.count} 个文档到「${defaultCategory}」`)
         onChanged()
       } else {
         setNotice(result.error ?? "导入失败")
       }
-    } catch (err) {
-      console.log("[v0] import error:", err instanceof Error ? err.message : String(err))
+    } catch {
       setNotice("导入失败，请重试。")
     } finally {
       setImporting(false)
