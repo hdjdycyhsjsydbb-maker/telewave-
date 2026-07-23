@@ -1,6 +1,6 @@
 "use server"
 
-import { and, desc, eq, inArray } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, isNotNull, lte } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
 import { db } from "@/lib/db"
 import { agents, drafts, bots, events, channelPosts } from "@/lib/db/schema"
@@ -69,6 +69,56 @@ async function log(userId: string, kind: string, detail: string) {
   await db.insert(events).values({ userId, kind, detail })
 }
 
+/**
+ * Build future publish times, spreading `count` posts across upcoming days at
+ * `postsPerDay` evenly-spaced slots inside the agent's active window. Times are
+ * in server (UTC) hours, consistent with runAgentOnce's active-window check.
+ */
+function planSchedule(
+  count: number,
+  postsPerDay: number,
+  activeFrom: number,
+  activeTo: number,
+  after: Date,
+): Date[] {
+  const perDay = Math.max(1, postsPerDay)
+  const span = activeTo > activeFrom ? activeTo - activeFrom : 24 - activeFrom + activeTo
+  // Evenly spaced hours within the window (excluding the exact edges).
+  const hours: number[] = []
+  for (let i = 0; i < perDay; i++) {
+    const frac = (i + 1) / (perDay + 1)
+    hours.push((activeFrom + frac * span) % 24)
+  }
+  const out: Date[] = []
+  let dayOffset = 0
+  while (out.length < count && dayOffset < 120) {
+    const base = new Date(after)
+    base.setHours(0, 0, 0, 0)
+    base.setDate(base.getDate() + dayOffset)
+    for (const h of hours) {
+      const slot = new Date(base)
+      const hh = Math.floor(h)
+      slot.setHours(hh, Math.round((h - hh) * 60), 0, 0)
+      if (slot.getTime() <= after.getTime()) continue // skip past/duplicate slots
+      out.push(slot)
+      if (out.length >= count) break
+    }
+    dayOffset++
+  }
+  return out
+}
+
+/** Recent topics (most recent first) to feed the planner so it avoids repeats. */
+async function recentTopics(userId: string, limit = 40): Promise<string[]> {
+  const rows = await db
+    .select({ topic: drafts.topic })
+    .from(drafts)
+    .where(and(eq(drafts.userId, userId), isNotNull(drafts.topic)))
+    .orderBy(desc(drafts.createdAt))
+    .limit(limit)
+  return rows.map((r) => r.topic).filter((t): t is string => !!t && t.trim().length > 0)
+}
+
 /** Plan a batch of topics into 'planned' drafts. */
 export async function planBatch(count?: number) {
   const userId = await getUserId()
@@ -79,20 +129,39 @@ export async function planBatch(count?: number) {
   const n = count ?? agent.postsPerDay
   try {
     const samples = await getStyleSamples(userId, agent)
-    const topics = await planTopics(ctx(agent, samples), n)
+    // Avoid repeating recent topics so each run brings fresh angles.
+    const avoid = await recentTopics(userId, 40)
+    const topics = await planTopics(ctx(agent, samples), n, avoid)
     if (topics.length === 0) return { ok: false as const, error: "未能生成选题，请重试" }
+
+    // Lay the batch out on future slots, continuing after the last already
+    // scheduled (unpublished) draft so batches don't overlap.
+    const now = new Date()
+    const lastScheduled = (
+      await db
+        .select({ s: drafts.scheduledAt })
+        .from(drafts)
+        .where(and(eq(drafts.userId, userId), isNotNull(drafts.scheduledAt), inArray(drafts.status, ["planned", "ready", "generating"])))
+        .orderBy(desc(drafts.scheduledAt))
+        .limit(1)
+    )[0]?.s
+    const after = lastScheduled && lastScheduled.getTime() > now.getTime() ? lastScheduled : now
+    const times = planSchedule(topics.length, agent.postsPerDay, agent.activeFrom, agent.activeTo, after)
+
     let seed = Math.floor(Math.random() * 100)
     await db.insert(drafts).values(
-      topics.map((topic) => ({
+      topics.map((topic, i) => ({
         userId,
         agentId: agent.id,
         topic,
         mode: pickMode(agent.modes, seed++),
+        scheduledAt: times[i] ?? null,
         status: "planned" as const,
       })),
     )
-    await log(userId, "plan", `规划了 ${topics.length} 条选题`)
+    await log(userId, "plan", `规划了 ${topics.length} 条选题并排入日历`)
     revalidatePath("/agent")
+    revalidatePath("/calendar")
     return { ok: true as const, count: topics.length }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
@@ -248,32 +317,43 @@ export async function runAgentOnce(force = false) {
     if (!planned.ok) return planned
   }
 
-  // 2) Generate the oldest planned draft.
+  // 2) Publish everything that is now due (scheduledAt <= now). Generate content
+  //    on demand if a due draft hasn't been generated yet. Autopilot only.
+  if (agent.autopilot || force) {
+    const due = await db
+      .select()
+      .from(drafts)
+      .where(
+        and(
+          eq(drafts.userId, userId),
+          isNotNull(drafts.scheduledAt),
+          lte(drafts.scheduledAt, new Date()),
+          inArray(drafts.status, ["planned", "ready", "generating"]),
+        ),
+      )
+      .orderBy(asc(drafts.scheduledAt))
+      .limit(25)
+    for (const d of due) {
+      if (d.status !== "ready") {
+        const gen = await generateDraft(d.id)
+        if (!gen.ok) continue
+      }
+      await publishDraft(d.id)
+    }
+  }
+
+  // 3) Pre-generate the next upcoming planned draft so its content is ready
+  //    ahead of its scheduled slot (also nice for manual review).
   const next = (
     await db
       .select()
       .from(drafts)
       .where(and(eq(drafts.userId, userId), eq(drafts.status, "planned")))
-      .orderBy(drafts.createdAt)
+      .orderBy(asc(drafts.scheduledAt))
       .limit(1)
   )[0]
   if (next) {
     await generateDraft(next.id)
-  }
-
-  // 3) Publish the oldest ready draft (autopilot only).
-  if (agent.autopilot || force) {
-    const ready = (
-      await db
-        .select()
-        .from(drafts)
-        .where(and(eq(drafts.userId, userId), eq(drafts.status, "ready")))
-        .orderBy(drafts.createdAt)
-        .limit(1)
-    )[0]
-    if (ready) {
-      await publishDraft(ready.id)
-    }
   }
 
   await db.update(agents).set({ lastRunAt: new Date() }).where(eq(agents.id, agent.id))
@@ -284,6 +364,33 @@ export async function runAgentOnce(force = false) {
 export async function getDrafts() {
   const userId = await getUserId()
   return db.select().from(drafts).where(eq(drafts.userId, userId)).orderBy(desc(drafts.createdAt)).limit(60)
+}
+
+/**
+ * AI-employee drafts that have a scheduled slot, shaped for the calendar.
+ * Joined with the agent to reuse its target channel title.
+ */
+export async function getScheduledDrafts() {
+  const userId = await getUserId()
+  const rows = await db
+    .select({
+      id: drafts.id,
+      chatId: agents.chatId,
+      chatTitle: agents.chatTitle,
+      agentName: agents.name,
+      topic: drafts.topic,
+      content: drafts.content,
+      imageUrls: drafts.imageUrls,
+      status: drafts.status,
+      scheduledAt: drafts.scheduledAt,
+      publishedAt: drafts.publishedAt,
+    })
+    .from(drafts)
+    .innerJoin(agents, eq(drafts.agentId, agents.id))
+    .where(and(eq(drafts.userId, userId), isNotNull(drafts.scheduledAt)))
+    .orderBy(asc(drafts.scheduledAt))
+    .limit(200)
+  return rows
 }
 
 export async function deleteDraft(id: number) {

@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
 import { PageHeader } from "@/components/dashboard/shell"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -14,9 +15,10 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import Image from "next/image"
-import { Plus, ChevronLeft, ChevronRight, Clock, Sparkles, Send, Trash2, X, ImageIcon, Loader2 } from "lucide-react"
+import { Plus, ChevronLeft, ChevronRight, Clock, Sparkles, Send, Trash2, X, ImageIcon, Loader2, Bot } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { createPost, publishNow, deletePost, generateImagesForPost } from "@/app/actions/posts"
+import { publishDraft, deleteDraft } from "@/app/actions/pipeline"
 
 export type CalendarChat = {
   id: number
@@ -28,6 +30,7 @@ export type CalendarChat = {
 
 export type CalendarPost = {
   id: number
+  source: "manual" | "ai"
   chatId: number
   chatTitle: string | null
   content: string
@@ -89,6 +92,7 @@ function StatusPill({ status }: { status: string }) {
 }
 
 export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts: CalendarPost[] }) {
+  const router = useRouter()
   const [weekOffset, setWeekOffset] = useState(0)
   const [composing, setComposing] = useState(false)
   const [pending, startTransition] = useTransition()
@@ -185,6 +189,23 @@ export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts:
       setImages([])
       setImageError(null)
       setComposing(false)
+    })
+  }
+
+  // Publish/delete route to the right backend depending on the item's source
+  // (manual calendar posts vs. AI-employee drafts).
+  function doPublish(p: CalendarPost) {
+    startTransition(async () => {
+      if (p.source === "ai") await publishDraft(p.id)
+      else await publishNow(p.id)
+      router.refresh()
+    })
+  }
+  function doDelete(p: CalendarPost) {
+    startTransition(async () => {
+      if (p.source === "ai") await deleteDraft(p.id)
+      else await deletePost(p.id)
+      router.refresh()
     })
   }
 
@@ -362,13 +383,21 @@ export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts:
                           : ""
                         return (
                           <div
-                            key={p.id}
+                            key={`${p.source}-${p.id}`}
                             className="group rounded-lg border border-border bg-card p-2"
                             style={{ borderLeftWidth: 3, borderLeftColor: colorFor(p.chatId) }}
                           >
-                            <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                              <Clock className="size-3" />
-                              {time}
+                            <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
+                              <span className="flex items-center gap-1">
+                                <Clock className="size-3" />
+                                {time}
+                              </span>
+                              {p.source === "ai" ? (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-accent px-1 py-0.5 text-[10px] font-medium text-accent-foreground">
+                                  <Bot className="size-3" />
+                                  AI
+                                </span>
+                              ) : null}
                             </div>
                             <p className="mt-1 line-clamp-2 text-xs font-medium leading-snug">{p.content}</p>
                             {(() => {
@@ -389,7 +418,7 @@ export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts:
                                     type="button"
                                     aria-label="立即发布"
                                     className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-primary"
-                                    onClick={() => startTransition(() => publishNow(p.id).then(() => {}))}
+                                    onClick={() => doPublish(p)}
                                   >
                                     <Send className="size-3" />
                                   </button>
@@ -397,7 +426,7 @@ export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts:
                                     type="button"
                                     aria-label="删除"
                                     className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-destructive"
-                                    onClick={() => startTransition(() => deletePost(p.id).then(() => {}))}
+                                    onClick={() => doDelete(p)}
                                   >
                                     <Trash2 className="size-3" />
                                   </button>

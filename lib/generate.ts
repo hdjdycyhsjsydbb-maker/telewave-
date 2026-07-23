@@ -26,8 +26,21 @@ function styleBlock(samples: string[] | undefined, max: number): string {
   return `\n\n这是该频道已有的真实帖子（请严格模仿它们的选题方向、结构、用词、emoji 习惯和排版节奏，做到"像同一个人写的"）：\n${lines.join("\n")}`
 }
 
-/** Plan a batch of post topics based on the agent persona. */
-export async function planTopics(agent: AgentContext, count: number): Promise<string[]> {
+/** Build an "avoid these" block from recently-used topics so new batches don't
+ * repeat angles/subjects already covered. */
+function avoidBlock(avoid: string[] | undefined, max: number): string {
+  if (!avoid || avoid.length === 0) return ""
+  const lines = avoid
+    .filter((s) => s && s.trim())
+    .slice(0, max)
+    .map((s, i) => `${i + 1}. ${s.replace(/\s+/g, " ").slice(0, 120)}`)
+  if (lines.length === 0) return ""
+  return `\n\n【最近已经发过/规划过的选题，务必避开这些，换全新的话题和角度，不要语义重复、不要换汤不换药】：\n${lines.join("\n")}`
+}
+
+/** Plan a batch of post topics based on the agent persona. `avoid` lists recent
+ * topics the new batch must not repeat. */
+export async function planTopics(agent: AgentContext, count: number, avoid: string[] = []): Promise<string[]> {
   const { text } = await generateText({
     model: atlas(TEXT_MODEL),
     prompt: `你是一个社媒内容运营 AI。根据下面的账号设定，规划 ${count} 条互不重复、具体可执行的发帖选题。
@@ -36,11 +49,13 @@ export async function planTopics(agent: AgentContext, count: number): Promise<st
 账号设定 / 人设：${agent.persona}
 语气风格：${agent.tone}
 ${agent.topics ? `重点主题：${agent.topics}` : ""}
-输出语言：${agent.language}${styleBlock(agent.samples, 15)}
+输出语言：${agent.language}${styleBlock(agent.samples, 15)}${avoidBlock(avoid, 40)}
 
 要求：
 - 每个选题是一句话，具体、有信息量、能直接据此写一条帖子
 - 贴合人设与主题，并延续上面真实帖子的风格与选题方向，覆盖不同角度，避免雷同
+- 必须与"最近已经发过/规划过的选题"明显不同：换新话题、新切入点、新场景，避免相似度过高
+- 本批 ${count} 条之间也要互不重复
 - 只返回 JSON 数组，如 ["选题1","选题2"]，不要额外说明`,
   })
   const arr = extractJson<string[]>(text)
