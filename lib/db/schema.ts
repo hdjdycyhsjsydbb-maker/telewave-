@@ -180,6 +180,9 @@ export const agents = pgTable('agents', {
   chatTitle: text('chatTitle'),
   // Full self-driving: plan -> generate -> publish with no approval.
   autopilot: boolean('autopilot').notNull().default(false),
+  // When true, planning + caption + image generation reference the channel's
+  // real captured/imported posts so output matches the existing style.
+  useChannelStyle: boolean('useChannelStyle').notNull().default(true),
   language: text('language').notNull().default('中文'),
   lastRunAt: timestamp('lastRunAt'),
   createdAt: timestamp('createdAt').notNull().defaultNow(),

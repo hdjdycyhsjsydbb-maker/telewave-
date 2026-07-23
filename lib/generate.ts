@@ -11,6 +11,19 @@ export type AgentContext = {
   tone: string
   topics: string | null
   language: string
+  // Real posts from the channel, used as a style reference (optional).
+  samples?: string[]
+}
+
+/** Build a reusable "style reference" block from real channel posts. */
+function styleBlock(samples: string[] | undefined, max: number): string {
+  if (!samples || samples.length === 0) return ""
+  const lines = samples
+    .filter((s) => s && s.trim())
+    .slice(0, max)
+    .map((s, i) => `${i + 1}. ${s.replace(/\s+/g, " ").slice(0, 240)}`)
+  if (lines.length === 0) return ""
+  return `\n\n这是该频道已有的真实帖子（请严格模仿它们的选题方向、结构、用词、emoji 习惯和排版节奏，做到"像同一个人写的"）：\n${lines.join("\n")}`
 }
 
 /** Plan a batch of post topics based on the agent persona. */
@@ -23,11 +36,11 @@ export async function planTopics(agent: AgentContext, count: number): Promise<st
 账号设定 / 人设：${agent.persona}
 语气风格：${agent.tone}
 ${agent.topics ? `重点主题：${agent.topics}` : ""}
-输出语言：${agent.language}
+输出语言：${agent.language}${styleBlock(agent.samples, 15)}
 
 要求：
 - 每个选题是一句话，具体、有信息量、能直接据此写一条帖子
-- 贴合人设与主题，覆盖不同角度，避免雷同
+- 贴合人设与主题，并延续上面真实帖子的风格与选题方向，覆盖不同角度，避免雷同
 - 只返回 JSON 数组，如 ["选题1","选题2"]，不要额外说明`,
   })
   const arr = extractJson<string[]>(text)
@@ -50,11 +63,12 @@ export async function generateCaption(agent: AgentContext, topic: string): Promi
 账号设定 / 人设：${agent.persona}
 语气风格：${agent.tone}
 输出语言：${agent.language}
-选题：${topic}
+选题：${topic}${styleBlock(agent.samples, 8)}
 
 要求：
 - 直接输出正文，不要标题、不要"文案："之类的前缀
 - 适合 Telegram 频道阅读，可用换行和少量 emoji
+- 若上面提供了真实帖子，请贴合它们的排版、句式、开头方式和 emoji 使用习惯
 - 结尾可加 1-3 个相关话题标签
 - 控制在 280 字以内`,
   })

@@ -19,6 +19,8 @@ import {
   Zap,
   Wand2,
   ScanSearch,
+  ClipboardPaste,
+  MessagesSquare,
 } from "lucide-react"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -33,8 +35,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { saveAgent, setAutopilot, analyzeChannel, type AgentInput } from "@/app/actions/agent"
+import {
+  saveAgent,
+  setAutopilot,
+  analyzeChannel,
+  importChannelPosts,
+  type AgentInput,
+} from "@/app/actions/agent"
 import { planBatch, generateDraft, publishDraft, deleteDraft, runAgentOnce } from "@/app/actions/pipeline"
+import { AutomationClient } from "@/components/automation/automation-client"
 
 type Agent = {
   id: number
@@ -48,6 +57,7 @@ type Agent = {
   activeTo: number
   chatId: number | null
   autopilot: boolean
+  useChannelStyle: boolean
   language: string
   chatTitle: string | null
   lastRunAt: Date | null
@@ -56,6 +66,20 @@ type Agent = {
 type Target = { chatId: number; title: string | null; username: string | null; type: string }
 
 type ContentStat = { chatId: number; chatTitle: string | null; count: number }
+
+type BotOption = { id: number; username: string | null }
+type ChatOption = { id: number; botId: number; chatId: number; title: string | null }
+type RuleRow = {
+  id: number
+  botId: number
+  chatId: number | null
+  kind: string
+  keyword: string | null
+  matchType: string | null
+  reply: string
+  enabled: boolean
+  triggerCount: number
+}
 
 type Draft = {
   id: number
@@ -83,11 +107,17 @@ export function AgentClient({
   targets,
   drafts,
   contentStats,
+  bots,
+  chats,
+  rules,
 }: {
   agent: Agent | null
   targets: Target[]
   drafts: Draft[]
   contentStats: ContentStat[]
+  bots: BotOption[]
+  chats: ChatOption[]
+  rules: RuleRow[]
 }) {
   const router = useRouter()
   const [tab, setTab] = useState(agent ? "console" : "setup")
@@ -102,6 +132,10 @@ export function AgentClient({
         <TabsTrigger value="console">
           <Zap className="mr-1.5 size-4" />
           工作台
+        </TabsTrigger>
+        <TabsTrigger value="interact">
+          <MessagesSquare className="mr-1.5 size-4" />
+          群互动
         </TabsTrigger>
       </TabsList>
 
@@ -120,6 +154,15 @@ export function AgentClient({
         ) : (
           <EmptyConsole onGoSetup={() => setTab("setup")} />
         )}
+      </TabsContent>
+
+      <TabsContent value="interact">
+        <div className="flex flex-col gap-2">
+          <p className="text-sm text-muted-foreground text-pretty">
+            当有人加入或在群里发消息时，机器人自动回复。这里配置迎新语和关键词自动回复。
+          </p>
+          <AutomationClient bots={bots} chats={chats} rules={rules} />
+        </div>
       </TabsContent>
     </Tabs>
   )
@@ -277,6 +320,115 @@ function AnalyzeCard({
   )
 }
 
+function ImportCard({ targets }: { targets: Target[] }) {
+  const router = useRouter()
+  const [target, setTarget] = useState<string>(targets.length > 0 ? String(targets[0].chatId) : "")
+  const [text, setText] = useState("")
+  const [pending, start] = useTransition()
+  const [notice, setNotice] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  // Split pasted text into individual posts. A blank line separates posts; if
+  // there are no blank lines, fall back to one post per non-empty line.
+  function splitPosts(raw: string): string[] {
+    const byBlank = raw
+      .split(/\n\s*\n/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (byBlank.length > 1) return byBlank
+    return raw.split("\n").map((s) => s.trim()).filter(Boolean)
+  }
+
+  function submit() {
+    setNotice(null)
+    setError(null)
+    const posts = splitPosts(text)
+    if (!target) {
+      setError("请选择要归属的频道 / 群")
+      return
+    }
+    if (posts.length === 0) {
+      setError("请粘贴至少一条帖子内容")
+      return
+    }
+    start(async () => {
+      const res = await importChannelPosts(Number(target), posts)
+      if (!res.ok) {
+        setError(res.error)
+        return
+      }
+      setNotice(`已导入 ${res.count} 条历史帖子，可在上方"分析内容"里使用。`)
+      setText("")
+      router.refresh()
+    })
+  }
+
+  if (targets.length === 0) return null
+
+  return (
+    <Card className="flex flex-col gap-4 p-6">
+      <div className="flex items-start gap-3">
+        <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground">
+          <ClipboardPaste className="size-5" />
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <h3 className="text-base font-semibold text-foreground">导入历史帖子</h3>
+          <p className="text-sm text-muted-foreground text-pretty">
+            机器人看不到加入频道前的老帖子。把频道已有的代表性帖子粘贴进来，AI 就能学到你原本的风格来规划和写作。
+          </p>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <label className="text-sm font-medium text-foreground">归属频道 / 群</label>
+        <Select value={target} onValueChange={(v) => setTarget(v ?? "")}>
+          <SelectTrigger>
+            <SelectValue placeholder="选择一个已绑定的频道" />
+          </SelectTrigger>
+          <SelectContent>
+            {targets.map((t) => (
+              <SelectItem key={t.chatId} value={String(t.chatId)}>
+                {t.title ?? (t.username ? "@" + t.username : String(t.chatId))}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <label className="text-sm font-medium text-foreground">帖子内容</label>
+        <Textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          rows={6}
+          placeholder={"每条帖子之间用一个空行隔开，例如：\n\n本周AI快讯：xxx 发布了新模型……\n\n三个提升效率的工具：第一个……"}
+        />
+        <p className="text-xs text-muted-foreground">用空行分隔每条帖子；也可以一行一条。</p>
+      </div>
+
+      {error && (
+        <div className="flex items-start gap-2 rounded-lg bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          <AlertCircle className="mt-0.5 size-4 shrink-0" />
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div className="flex items-center gap-2 text-sm text-chart-1">
+          <CheckCircle2 className="size-4" />
+          {notice}
+        </div>
+      )}
+
+      <div>
+        <Button onClick={submit} disabled={pending || !text.trim()}>
+          {pending ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <ClipboardPaste className="mr-1.5 size-4" />}
+          导入帖子
+        </Button>
+      </div>
+    </Card>
+  )
+}
+
 function SetupForm({
   agent,
   targets,
@@ -298,6 +450,7 @@ function SetupForm({
   const [activeTo, setActiveTo] = useState(agent?.activeTo ?? 22)
   const [chatId, setChatId] = useState<string>(agent?.chatId != null ? String(agent.chatId) : "")
   const [language, setLanguage] = useState(agent?.language ?? "中文")
+  const [useChannelStyle, setUseChannelStyle] = useState(agent?.useChannelStyle ?? true)
   const [error, setError] = useState<string | null>(null)
   const [pending, start] = useTransition()
 
@@ -336,6 +489,7 @@ function SetupForm({
       activeTo,
       chatId: chatId ? Number(chatId) : null,
       autopilot: agent?.autopilot ?? false,
+      useChannelStyle,
       language,
     }
     start(async () => {
@@ -350,6 +504,8 @@ function SetupForm({
 
   return (
     <div className="flex flex-col gap-5">
+      <ImportCard targets={targets} />
+
       <AnalyzeCard contentStats={contentStats} onApply={applyAnalysis} />
 
       <Card className="flex flex-col gap-5 p-6">
@@ -495,6 +651,16 @@ function SetupForm({
               </SelectContent>
             </Select>
           )}
+        </div>
+
+        <div className="flex items-start justify-between gap-4 rounded-lg border border-border p-4">
+          <div className="flex flex-col gap-0.5">
+            <span className="text-sm font-medium text-foreground">参照频道已有帖子风格</span>
+            <span className="text-xs text-muted-foreground text-pretty">
+              开启后，AI 规划选题、写文案和配图时会参考目标频道里的真实帖子（含手动导入的历史帖），让产出更像你原本的风格。
+            </span>
+          </div>
+          <Switch checked={useChannelStyle} onCheckedChange={setUseChannelStyle} />
         </div>
       </Card>
 

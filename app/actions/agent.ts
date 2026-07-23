@@ -47,6 +47,7 @@ export type AgentInput = {
   activeTo: number
   chatId: number | null
   autopilot: boolean
+  useChannelStyle: boolean
   language: string
 }
 
@@ -85,6 +86,7 @@ export async function saveAgent(input: AgentInput) {
     botId,
     chatTitle,
     autopilot: input.autopilot,
+    useChannelStyle: input.useChannelStyle,
     language: input.language,
   }
 
@@ -120,6 +122,40 @@ export async function getContentStats() {
     .groupBy(channelPosts.chatId, channelPosts.chatTitle)
     .orderBy(desc(sql`count(*)`))
   return rows
+}
+
+/**
+ * Manually import historical posts into a channel's corpus. Telegram bots can't
+ * read messages from before they joined, so this lets the user paste/upload the
+ * channel's existing posts to seed the style reference and analysis.
+ */
+export async function importChannelPosts(chatId: number, texts: string[]) {
+  const userId = await getUserId()
+  const clean = texts.map((t) => t.trim()).filter((t) => t.length > 0)
+  if (clean.length === 0) return { ok: false as const, error: "没有可导入的内容" }
+
+  // Resolve the owning chat + bot so the imported posts attach to the channel.
+  const target = (
+    await db
+      .select()
+      .from(chats)
+      .where(and(eq(chats.userId, userId), eq(chats.chatId, chatId)))
+      .limit(1)
+  )[0]
+  if (!target) return { ok: false as const, error: "请选择一个已绑定的频道 / 群" }
+
+  await db.insert(channelPosts).values(
+    clean.map((content) => ({
+      userId,
+      botId: target.botId,
+      chatId: target.chatId,
+      chatTitle: target.title,
+      content: content.slice(0, 4000),
+      source: "manual" as const,
+    })),
+  )
+  revalidatePath("/agent")
+  return { ok: true as const, count: clean.length }
 }
 
 export type ChannelAnalysis = {

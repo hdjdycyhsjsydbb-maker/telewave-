@@ -8,7 +8,6 @@ import {
   CalendarClock,
   Layers,
   Radio,
-  Bot,
   BotMessageSquare,
   ChartColumn,
   FolderKanban,
@@ -39,7 +38,6 @@ const navGroups = [
     label: "群组管理",
     items: [
       { href: "/channels", label: "频道与群组", icon: Radio },
-      { href: "/automation", label: "群自动化", icon: Bot },
     ],
   },
   {

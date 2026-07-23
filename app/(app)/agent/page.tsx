@@ -2,15 +2,20 @@ import { PageHeader } from "@/components/dashboard/shell"
 import { AgentClient } from "@/components/agent/agent-client"
 import { getAgent, getTargets, getContentStats } from "@/app/actions/agent"
 import { getDrafts } from "@/app/actions/pipeline"
+import { getBots, getChatsForUser } from "@/app/actions/bots"
+import { getRules } from "@/app/actions/rules"
 
 export const dynamic = "force-dynamic"
 
 export default async function AgentPage() {
-  const [agent, targets, drafts, contentStats] = await Promise.all([
+  const [agent, targets, drafts, contentStats, bots, chats, rules] = await Promise.all([
     getAgent(),
     getTargets(),
     getDrafts(),
     getContentStats(),
+    getBots(),
+    getChatsForUser(),
+    getRules(),
   ])
 
   return (
@@ -34,6 +39,7 @@ export default async function AgentPage() {
                 activeTo: agent.activeTo,
                 chatId: agent.chatId,
                 autopilot: agent.autopilot,
+                useChannelStyle: agent.useChannelStyle,
                 language: agent.language,
                 chatTitle: agent.chatTitle,
                 lastRunAt: agent.lastRunAt,
@@ -61,6 +67,19 @@ export default async function AgentPage() {
           chatId: c.chatId,
           chatTitle: c.chatTitle,
           count: c.count,
+        }))}
+        bots={bots.map((b) => ({ id: b.id, username: b.username }))}
+        chats={chats.map((c) => ({ id: c.id, botId: c.botId, chatId: c.chatId, title: c.title }))}
+        rules={rules.map((r) => ({
+          id: r.id,
+          botId: r.botId,
+          chatId: r.chatId,
+          kind: r.kind,
+          keyword: r.keyword,
+          matchType: r.matchType,
+          reply: r.reply,
+          enabled: r.enabled,
+          triggerCount: r.triggerCount,
         }))}
       />
     </div>

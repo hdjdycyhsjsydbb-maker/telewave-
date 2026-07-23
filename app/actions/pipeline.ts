@@ -3,7 +3,7 @@
 import { and, desc, eq, inArray } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
 import { db } from "@/lib/db"
-import { agents, drafts, bots, events } from "@/lib/db/schema"
+import { agents, drafts, bots, events, channelPosts } from "@/lib/db/schema"
 import { OWNER_ID } from "@/lib/gate"
 import { hasAtlasKey } from "@/lib/ai"
 import { get } from "@vercel/blob"
@@ -19,8 +19,27 @@ const NEEDS_IMAGE = new Set(["text_image", "image_video"])
 // Video isn't supported by the current provider; these modes degrade gracefully.
 const NEEDS_VIDEO = new Set(["text_video", "image_video"])
 
-function ctx(a: typeof agents.$inferSelect): AgentContext {
-  return { name: a.name, persona: a.persona, tone: a.tone, topics: a.topics, language: a.language }
+/** Fetch real channel posts to use as a style reference, when enabled. */
+async function getStyleSamples(userId: string, a: typeof agents.$inferSelect): Promise<string[]> {
+  if (!a.useChannelStyle || a.chatId == null) return []
+  const rows = await db
+    .select({ content: channelPosts.content })
+    .from(channelPosts)
+    .where(and(eq(channelPosts.userId, userId), eq(channelPosts.chatId, a.chatId)))
+    .orderBy(desc(channelPosts.postedAt))
+    .limit(20)
+  return rows.map((r) => r.content).filter(Boolean)
+}
+
+function ctx(a: typeof agents.$inferSelect, samples: string[] = []): AgentContext {
+  return {
+    name: a.name,
+    persona: a.persona,
+    tone: a.tone,
+    topics: a.topics,
+    language: a.language,
+    samples,
+  }
 }
 
 function pickMode(modesCsv: string, seed: number): string {
@@ -42,7 +61,8 @@ export async function planBatch(count?: number) {
 
   const n = count ?? agent.postsPerDay
   try {
-    const topics = await planTopics(ctx(agent), n)
+    const samples = await getStyleSamples(userId, agent)
+    const topics = await planTopics(ctx(agent, samples), n)
     if (topics.length === 0) return { ok: false as const, error: "未能生成选题，请重试" }
     let seed = Math.floor(Math.random() * 100)
     await db.insert(drafts).values(
@@ -78,10 +98,11 @@ export async function generateDraft(draftId: number) {
 
   try {
     const topic = row.topic ?? agent.name
-    const content = await generateCaption(ctx(agent), topic)
+    const samples = await getStyleSamples(userId, agent)
+    const content = await generateCaption(ctx(agent, samples), topic)
     let imageUrl: string | null = null
     if (NEEDS_IMAGE.has(row.mode)) {
-      imageUrl = await generatePostImage(ctx(agent), topic)
+      imageUrl = await generatePostImage(ctx(agent, samples), topic)
     }
     const note = NEEDS_VIDEO.has(row.mode) ? "视频生成暂未启用（当前 AI 服务不支持），已生成其余内容" : null
     await db
