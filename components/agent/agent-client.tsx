@@ -61,6 +61,7 @@ type Agent = {
   useChannelStyle: boolean
   maxImages: number
   promoLinks: string | null
+  promoRatio: number
   language: string
   chatTitle: string | null
   lastRunAt: Date | null
@@ -87,6 +88,7 @@ type RuleRow = {
 type Draft = {
   id: number
   topic: string | null
+  kind: string
   mode: string
   content: string | null
   imageUrl: string | null
@@ -259,7 +261,7 @@ function AnalyzeCard({
 
       {total === 0 ? (
         <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
-          还没有捕获到频道内容。请把机器人设为频道管理员，之后在频道里发布几条���子——系统会自动收集，再回来分析。
+          还没有捕获到频道内容。请把机器人设为频道管理员，之后在频道里发布几条�����子——系统会自动收集，再回来分析。
           <span className="mt-1 block text-xs">（Telegram 限制：机器人无法读取加入前的历史消息。）</span>
         </div>
       ) : (
@@ -582,6 +584,7 @@ function SetupForm({
   const [useChannelStyle, setUseChannelStyle] = useState(agent?.useChannelStyle ?? true)
   const [maxImages, setMaxImages] = useState(agent?.maxImages ?? 3)
   const [promoLinks, setPromoLinks] = useState(agent?.promoLinks ?? "")
+  const [promoRatio, setPromoRatio] = useState(agent?.promoRatio ?? 25)
   const [error, setError] = useState<string | null>(null)
   const [pending, start] = useTransition()
 
@@ -623,6 +626,7 @@ function SetupForm({
       useChannelStyle,
       maxImages,
       promoLinks,
+      promoRatio,
       language,
     }
     start(async () => {
@@ -829,6 +833,28 @@ function SetupForm({
             填写后，AI 会在部分帖子结尾自然地加入其中一个链接作为行动号召；留空则不加任何链接。
           </p>
         </div>
+
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <label className="text-sm font-medium text-foreground">推广占比</label>
+            <span className="text-sm font-semibold text-primary">{promoRatio}%</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            value={promoRatio}
+            onChange={(e) => setPromoRatio(Number(e.target.value))}
+            className="w-full accent-primary"
+            aria-label="推广占比"
+          />
+          <p className="text-xs text-muted-foreground text-pretty">
+            每批规划中约 {promoRatio}% 是软性推广帖，其余 {100 - promoRatio}% 是纯价值/趣味内容，避免频道像推广垃圾号。
+            {promoRatio === 0 ? "（当前为 0：完全不发推广。）" : ""}
+            {!promoLinks.trim() ? "（未填写推广链接时，本项不生效，全部按纯内容规划。）" : ""}
+          </p>
+        </div>
       </Card>
 
       {error && (
@@ -1020,6 +1046,11 @@ function DraftCard({
             <span className="rounded-full bg-secondary px-2.5 py-0.5 text-xs text-muted-foreground">
               {MODE_LABEL[draft.mode] ?? draft.mode}
             </span>
+            {draft.kind === "promo" ? (
+              <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary">推广</span>
+            ) : (
+              <span className="rounded-full bg-accent px-2.5 py-0.5 text-xs font-medium text-accent-foreground">内容</span>
+            )}
           </div>
           <p className="truncate text-sm font-medium text-foreground">{draft.topic ?? "（无选题）"}</p>
         </div>

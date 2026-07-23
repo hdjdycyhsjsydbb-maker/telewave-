@@ -50,6 +50,7 @@ export type AgentInput = {
   useChannelStyle: boolean
   maxImages: number
   promoLinks: string
+  promoRatio: number
   language: string
 }
 
@@ -91,6 +92,7 @@ export async function saveAgent(input: AgentInput) {
     useChannelStyle: input.useChannelStyle,
     maxImages: Math.max(1, Math.min(3, input.maxImages || 3)),
     promoLinks: input.promoLinks.trim() || null,
+    promoRatio: Math.max(0, Math.min(100, input.promoRatio ?? 25)),
     language: input.language,
   }
 

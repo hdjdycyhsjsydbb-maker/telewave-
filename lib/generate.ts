@@ -38,12 +38,25 @@ function avoidBlock(avoid: string[] | undefined, max: number): string {
   return `\n\n【最近已经发过/规划过的选题，务必避开这些，换全新的话题和角度，不要语义重复、不要换汤不换药】：\n${lines.join("\n")}`
 }
 
-/** Plan a batch of post topics based on the agent persona. `avoid` lists recent
- * topics the new batch must not repeat. */
-export async function planTopics(agent: AgentContext, count: number, avoid: string[] = []): Promise<string[]> {
+export type PlannedTopic = { topic: string; kind: "content" | "promo" }
+
+/**
+ * Plan a batch of post topics, split into pure value/engagement content and a
+ * smaller number of soft-promotional topics. `promoCount` of `count` topics
+ * will be promotional; the rest are content-only (no promotion whatsoever).
+ * `avoid` lists recent topics the new batch must not repeat.
+ */
+export async function planTopics(
+  agent: AgentContext,
+  count: number,
+  avoid: string[] = [],
+  promoCount = 0,
+): Promise<PlannedTopic[]> {
+  const promo = Math.max(0, Math.min(count, promoCount))
+  const contentN = count - promo
   const { text } = await generateText({
     model: atlas(TEXT_MODEL),
-    prompt: `你是一个社媒内容运营 AI。根据下面的账号设定，规划 ${count} 条互不重复、具体可执行的发帖选题。
+    prompt: `你是一个资深社媒内容运营 AI。为下面这个账号规划 ${count} 条互不重复、具体可执行的发帖选题。
 
 账号名称：${agent.name}
 账号设定 / 人设：${agent.persona}
@@ -51,21 +64,63 @@ export async function planTopics(agent: AgentContext, count: number, avoid: stri
 ${agent.topics ? `重点主题：${agent.topics}` : ""}
 输出语言：${agent.language}${styleBlock(agent.samples, 15)}${avoidBlock(avoid, 40)}
 
+内容配比（非常重要）：
+- 其中 ${contentN} 条是「纯内容帖」(kind: "content")：提供真实价值或娱乐性——干货、观点、故事、话题讨论、趣味内容等，让粉丝觉得有用、想看。这类帖绝对不做任何推广、不引导点击、不放链接。
+- 其中 ${promo} 条是「软性推广帖」(kind: "promo")：可以自然地引导用户去体验/点击你的产品或链接，但也要先给价值或钩子，别硬广。
+- 目的：让频道以优质内容为主、少量推广点缀，读起来不像垃圾广告号。
+
 要求：
-- 每个选题是一句话，具体、有信息量、能直接据此写一条帖子
-- 贴合人设与主题，并延续上面真实帖子的风格与选题方向，覆盖不同角度，避免雷同
-- 必须与"最近已经发过/规划过的选题"明显不同：换新话题、新切入点、新场景，避免相似度过高
-- 本批 ${count} 条之间也要互不重复
-- 只返回 JSON 数组，如 ["选题1","选题2"]，不要额外说明`,
+- 每个选题一句话，具体、有信息量、能直接据此写一条帖子
+- 贴合人设与主题，延续上面真实帖子的风格，覆盖不同角度，避免雷同
+- 必须与"最近已经发过/规划过的选题"明显不同：换新话题、新场景，避免相似度过高
+- 本批之间也互不重复
+- 只返回 JSON 数组，每项形如 {"topic":"选题内容","kind":"content"}，kind 只能是 content 或 promo，不要额外说明`,
   })
-  const arr = extractJson<string[]>(text)
-  if (Array.isArray(arr)) return arr.filter((s) => typeof s === "string" && s.trim()).slice(0, count)
-  // Fallback: split lines.
-  return text
-    .split("\n")
-    .map((l) => l.replace(/^[-*\d.\s]+/, "").trim())
-    .filter(Boolean)
-    .slice(0, count)
+
+  const norm = (items: unknown[]): PlannedTopic[] =>
+    items
+      .map((it) => {
+        if (typeof it === "string") return { topic: it.trim(), kind: "content" as const }
+        const o = it as { topic?: unknown; kind?: unknown }
+        const topic = typeof o?.topic === "string" ? o.topic.trim() : ""
+        const kind = o?.kind === "promo" ? "promo" : "content"
+        return { topic, kind: kind as "content" | "promo" }
+      })
+      .filter((t) => t.topic.length > 0)
+
+  const arr = extractJson<unknown[]>(text)
+  let result: PlannedTopic[] = Array.isArray(arr) ? norm(arr) : []
+  if (result.length === 0) {
+    // Fallback: split lines, all treated as content.
+    result = text
+      .split("\n")
+      .map((l) => l.replace(/^[-*\d.\s]+/, "").trim())
+      .filter(Boolean)
+      .map((topic) => ({ topic, kind: "content" as const }))
+  }
+  result = result.slice(0, count)
+
+  // Enforce the requested promo count even if the model miscounted.
+  const promos = result.filter((t) => t.kind === "promo").length
+  if (promos > promo) {
+    let toDemote = promos - promo
+    for (const t of result) {
+      if (toDemote <= 0) break
+      if (t.kind === "promo") {
+        t.kind = "content"
+        toDemote--
+      }
+    }
+  } else if (promos < promo) {
+    let toPromote = promo - promos
+    for (let i = result.length - 1; i >= 0 && toPromote > 0; i--) {
+      if (result[i].kind === "content") {
+        result[i].kind = "promo"
+        toPromote--
+      }
+    }
+  }
+  return result
 }
 
 /** Generate the post caption for a topic. When promoLink is provided, weave a

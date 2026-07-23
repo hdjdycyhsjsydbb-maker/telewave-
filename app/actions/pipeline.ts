@@ -131,7 +131,11 @@ export async function planBatch(count?: number) {
     const samples = await getStyleSamples(userId, agent)
     // Avoid repeating recent topics so each run brings fresh angles.
     const avoid = await recentTopics(userId, 40)
-    const topics = await planTopics(ctx(agent, samples), n, avoid)
+    // How many of this batch should be promotional. Only weave promo when the
+    // agent actually has links configured; otherwise plan pure content.
+    const hasLinks = !!agent.promoLinks && agent.promoLinks.trim().length > 0
+    const promoCount = hasLinks ? Math.round((n * (agent.promoRatio ?? 25)) / 100) : 0
+    const topics = await planTopics(ctx(agent, samples), n, avoid, promoCount)
     if (topics.length === 0) return { ok: false as const, error: "未能生成选题，请重试" }
 
     // Lay the batch out on future slots, continuing after the last already
@@ -150,16 +154,18 @@ export async function planBatch(count?: number) {
 
     let seed = Math.floor(Math.random() * 100)
     await db.insert(drafts).values(
-      topics.map((topic, i) => ({
+      topics.map((t, i) => ({
         userId,
         agentId: agent.id,
-        topic,
+        topic: t.topic,
+        kind: t.kind,
         mode: pickMode(agent.modes, seed++),
         scheduledAt: times[i] ?? null,
         status: "planned" as const,
       })),
     )
-    await log(userId, "plan", `规划了 ${topics.length} 条选题并排入日历`)
+    const promos = topics.filter((t) => t.kind === "promo").length
+    await log(userId, "plan", `规划了 ${topics.length} 条选题（含 ${promos} 条推广）并排入日历`)
     revalidatePath("/agent")
     revalidatePath("/calendar")
     return { ok: true as const, count: topics.length }
@@ -185,7 +191,8 @@ export async function generateDraft(draftId: number) {
   try {
     const topic = row.topic ?? agent.name
     const samples = await getStyleSamples(userId, agent)
-    const promoLink = pickPromoLink(agent.promoLinks)
+    // Only promotional posts get a link/CTA. Pure content posts never promote.
+    const promoLink = row.kind === "promo" ? pickPromoLink(agent.promoLinks) : null
     const content = await generateCaption(ctx(agent, samples), topic, promoLink)
     let images: string[] = []
     const notes: string[] = []
@@ -379,6 +386,7 @@ export async function getScheduledDrafts() {
       chatTitle: agents.chatTitle,
       agentName: agents.name,
       topic: drafts.topic,
+      kind: drafts.kind,
       content: drafts.content,
       imageUrls: drafts.imageUrls,
       status: drafts.status,
@@ -403,7 +411,7 @@ export async function deleteDraft(id: number) {
 function friendlyImageError(msg: string | null) {
   if (!msg) return "未知原因，未生成任何图片"
   if (/Just a moment|cloudflare|403/i.test(msg)) {
-    return "图片服务 ZenCreator 被 Cloudflare 拦截（返回 403），当前服务器无法通过其人机验证。请确认该 API 是否需要 IP 白名单，或改用其他图片服务。"
+    return "图片服务 ZenCreator 被 Cloudflare 拦截（返回 403），当前服务器无法通过其人机验证。请确认该 API ��否需要 IP 白名单，或改用其他图片服务。"
   }
   if (/ZENCREATOR_API_KEY|缺少/i.test(msg)) return "缺少或未配置 ZENCREATOR_API_KEY。"
   if (/timeout|超时/i.test(msg)) return "图片生成超时，请稍后重试。"

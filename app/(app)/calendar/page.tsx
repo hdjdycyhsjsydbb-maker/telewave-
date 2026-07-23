@@ -41,6 +41,7 @@ export default async function CalendarPage() {
   const aiPosts: CalendarPost[] = draftRows.map((d) => ({
     id: d.id,
     source: "ai",
+    kind: d.kind,
     chatId: d.chatId ?? 0,
     chatTitle: d.chatTitle ?? `${d.agentName}（AI 员工）`,
     content: d.content ?? d.topic ?? "（待生成内容）",

@@ -43,6 +43,7 @@ export default async function AgentPage() {
                 useChannelStyle: agent.useChannelStyle,
                 maxImages: agent.maxImages,
                 promoLinks: agent.promoLinks,
+                promoRatio: agent.promoRatio,
                 language: agent.language,
                 chatTitle: agent.chatTitle,
                 lastRunAt: agent.lastRunAt,
@@ -58,6 +59,7 @@ export default async function AgentPage() {
         drafts={drafts.map((d) => ({
           id: d.id,
           topic: d.topic,
+          kind: d.kind,
           mode: d.mode,
           content: d.content,
           imageUrl: d.imageUrl,

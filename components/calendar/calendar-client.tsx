@@ -31,6 +31,7 @@ export type CalendarChat = {
 export type CalendarPost = {
   id: number
   source: "manual" | "ai"
+  kind?: string
   chatId: number
   chatTitle: string | null
   content: string
@@ -392,12 +393,17 @@ export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts:
                                 <Clock className="size-3" />
                                 {time}
                               </span>
-                              {p.source === "ai" ? (
-                                <span className="inline-flex items-center gap-0.5 rounded bg-accent px-1 py-0.5 text-[10px] font-medium text-accent-foreground">
-                                  <Bot className="size-3" />
-                                  AI
-                                </span>
-                              ) : null}
+                              <span className="flex items-center gap-1">
+                                {p.source === "ai" && p.kind === "promo" ? (
+                                  <span className="rounded bg-primary/10 px-1 py-0.5 text-[10px] font-medium text-primary">推广</span>
+                                ) : null}
+                                {p.source === "ai" ? (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-accent px-1 py-0.5 text-[10px] font-medium text-accent-foreground">
+                                    <Bot className="size-3" />
+                                    AI
+                                  </span>
+                                ) : null}
+                              </span>
                             </div>
                             <p className="mt-1 line-clamp-2 text-xs font-medium leading-snug">{p.content}</p>
                             {(() => {
