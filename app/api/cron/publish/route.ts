@@ -1,5 +1,5 @@
 import { sendDuePosts } from "@/app/actions/posts"
-import { runAgentOnce } from "@/app/actions/pipeline"
+import { runAllAgents } from "@/app/actions/pipeline"
 
 export const dynamic = "force-dynamic"
 
@@ -26,10 +26,10 @@ async function handle(req: Request) {
 
   // 1) Send any manually-scheduled posts that are due.
   const posts = await sendDuePosts()
-  // 2) Run one autopilot cycle for the AI employee (plans, generates, publishes).
-  const agent = await runAgentOnce()
+  // 2) Run one autopilot cycle for EVERY AI employee (each channel advances).
+  const agents = await runAllAgents()
 
-  return Response.json({ ok: true, posts, agent, at: new Date().toISOString() })
+  return Response.json({ ok: true, posts, agents, at: new Date().toISOString() })
 }
 
 export async function GET(req: Request) {

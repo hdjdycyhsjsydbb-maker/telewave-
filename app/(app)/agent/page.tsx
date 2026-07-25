@@ -1,6 +1,6 @@
 import { PageHeader } from "@/components/dashboard/shell"
 import { AgentClient } from "@/components/agent/agent-client"
-import { getAgent, getTargets, getContentStats, getChannelPosts } from "@/app/actions/agent"
+import { getAgents, getTargets, getContentStats, getChannelPosts } from "@/app/actions/agent"
 import { getDrafts } from "@/app/actions/pipeline"
 import { getBots, getChatsForUser } from "@/app/actions/bots"
 import { getRules } from "@/app/actions/rules"
@@ -8,8 +8,8 @@ import { getRules } from "@/app/actions/rules"
 export const dynamic = "force-dynamic"
 
 export default async function AgentPage() {
-  const [agent, targets, drafts, contentStats, bots, chats, rules, posts] = await Promise.all([
-    getAgent(),
+  const [agents, targets, drafts, contentStats, bots, chats, rules, posts] = await Promise.all([
+    getAgents(),
     getTargets(),
     getDrafts(),
     getContentStats(),
@@ -26,30 +26,26 @@ export default async function AgentPage() {
         description="给它一个人设，它会自动规划选题、生成文案配图，并发布到你的频道。"
       />
       <AgentClient
-        agent={
-          agent
-            ? {
-                id: agent.id,
-                name: agent.name,
-                persona: agent.persona,
-                tone: agent.tone,
-                topics: agent.topics,
-                modes: agent.modes,
-                postsPerDay: agent.postsPerDay,
-                activeFrom: agent.activeFrom,
-                activeTo: agent.activeTo,
-                chatId: agent.chatId,
-                autopilot: agent.autopilot,
-                useChannelStyle: agent.useChannelStyle,
-                maxImages: agent.maxImages,
-                promoLinks: agent.promoLinks,
-                promoRatio: agent.promoRatio,
-                language: agent.language,
-                chatTitle: agent.chatTitle,
-                lastRunAt: agent.lastRunAt,
-              }
-            : null
-        }
+        agents={agents.map((agent) => ({
+          id: agent.id,
+          name: agent.name,
+          persona: agent.persona,
+          tone: agent.tone,
+          topics: agent.topics,
+          modes: agent.modes,
+          postsPerDay: agent.postsPerDay,
+          activeFrom: agent.activeFrom,
+          activeTo: agent.activeTo,
+          chatId: agent.chatId,
+          autopilot: agent.autopilot,
+          useChannelStyle: agent.useChannelStyle,
+          maxImages: agent.maxImages,
+          promoLinks: agent.promoLinks,
+          promoRatio: agent.promoRatio,
+          language: agent.language,
+          chatTitle: agent.chatTitle,
+          lastRunAt: agent.lastRunAt,
+        }))}
         targets={targets.map((t) => ({
           chatId: t.chatId,
           title: t.title,
@@ -58,6 +54,7 @@ export default async function AgentPage() {
         }))}
         drafts={drafts.map((d) => ({
           id: d.id,
+          agentId: d.agentId,
           topic: d.topic,
           kind: d.kind,
           mode: d.mode,
