@@ -53,7 +53,6 @@ type Agent = {
   id: number
   name: string
   persona: string
-  tone: string
   topics: string | null
   modes: string
   postsPerDay: number
@@ -65,6 +64,7 @@ type Agent = {
   maxImages: number
   promoLinks: string | null
   promoRatio: number
+  imageStyle: string | null
   language: string
   chatTitle: string | null
   lastRunAt: Date | null
@@ -126,7 +126,19 @@ const ALL_MODES = [
   { value: "image_video", label: "图片 + 视频", icon: Video },
 ]
 
-const TONES = ["专业友好", "轻松活泼", "权威严谨", "幽默风趣", "温暖亲和", "简洁犀利"]
+// Image style presets (labels/values must match IMAGE_STYLES in lib/generate.ts,
+// which owns the English prompt suffix used at generation time).
+const IMAGE_STYLES = [
+  { value: "", label: "由 AI 按内容决定" },
+  { value: "photo", label: "写实摄影" },
+  { value: "anime", label: "日系动漫" },
+  { value: "painterly", label: "厚涂插画" },
+  { value: "3d", label: "3D 渲染" },
+  { value: "cyberpunk", label: "赛博朋克" },
+  { value: "flat", label: "极简扁平" },
+  { value: "film", label: "复古胶片" },
+]
+
 
 export function AgentClient({
   agents,
@@ -667,7 +679,6 @@ function SetupForm({
 
   function applyAnalysis(a: { persona: string; tone: string; topics: string }) {
     setPersona(a.persona)
-    setTone(a.tone)
     if (a.topics) setTopics(a.topics)
     if (!name.trim()) {
       const t = contentStats[0]?.chatTitle
@@ -688,7 +699,6 @@ function SetupForm({
     const input: AgentInput = {
       name,
       persona,
-      tone,
       topics,
       modes,
       postsPerDay,
@@ -700,6 +710,7 @@ function SetupForm({
       maxImages,
       promoLinks,
       promoRatio,
+      imageStyle,
       language,
     }
     start(async () => {
