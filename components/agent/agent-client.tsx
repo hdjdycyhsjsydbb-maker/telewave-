@@ -256,7 +256,7 @@ export function AgentClient({
         <TabsContent value="interact">
           <div className="flex flex-col gap-2">
             <p className="text-sm text-muted-foreground text-pretty">
-              当有人加入或在群里发消息时，机器人自动回复。这里配置迎新语和关键词自动回复。
+              当有人加入或在群里发消息��，机器人自动回复。这里配置迎新语和关键词自动回复。
             </p>
             <AutomationClient bots={bots} chats={chats} rules={rules} />
           </div>
@@ -646,7 +646,7 @@ function SetupForm({
 }) {
   const [name, setName] = useState(agent?.name ?? "")
   const [persona, setPersona] = useState(agent?.persona ?? "")
-  const [tone, setTone] = useState(agent?.tone ?? "专业友好")
+  const [imageStyle, setImageStyle] = useState(agent?.imageStyle ?? "")
   const [topics, setTopics] = useState(agent?.topics ?? "")
   const [modes, setModes] = useState<string[]>(agent?.modes.split(",").filter(Boolean) ?? ["text", "text_image"])
   const [postsPerDay, setPostsPerDay] = useState(agent?.postsPerDay ?? 2)
@@ -737,19 +737,20 @@ function SetupForm({
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium text-foreground">语气风格</label>
-            <Select value={tone} onValueChange={(v) => setTone(v ?? "专业友好")}>
+            <label className="text-sm font-medium text-foreground">配图风格</label>
+            <Select value={imageStyle} onValueChange={(v) => setImageStyle(v ?? "")}>
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {TONES.map((t) => (
-                  <SelectItem key={t} value={t}>
-                    {t}
+                {IMAGE_STYLES.map((s) => (
+                  <SelectItem key={s.value || "auto"} value={s.value}>
+                    {s.label}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
+            <p className="text-xs text-muted-foreground text-pretty">所有配图统一使用这个视觉风格，保持频道观感一致。</p>
           </div>
           <div className="flex flex-col gap-2">
             <label className="text-sm font-medium text-foreground">输出语言</label>

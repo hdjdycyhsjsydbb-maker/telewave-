@@ -188,6 +188,9 @@ export const agents = pgTable('agents', {
   useChannelStyle: boolean('useChannelStyle').notNull().default(true),
   // Max images to attach to an image post (AI picks 1..maxImages per post).
   maxImages: integer('maxImages').notNull().default(3),
+  // Preset visual style applied to all generated images (e.g. 写实摄影, 日系动漫).
+  // Null = let the AI decide based on the topic.
+  imageStyle: text('imageStyle'),
   // Newline-separated promotional links the AI may occasionally weave into a
   // post's call-to-action. Empty = never add links.
   promoLinks: text('promoLinks'),

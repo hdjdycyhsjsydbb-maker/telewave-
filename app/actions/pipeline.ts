@@ -52,9 +52,9 @@ function ctx(a: typeof agents.$inferSelect, samples: string[] = []): AgentContex
   return {
     name: a.name,
     persona: a.persona,
-    tone: a.tone,
     topics: a.topics,
     language: a.language,
+    imageStyle: a.imageStyle,
     samples,
   }
 }

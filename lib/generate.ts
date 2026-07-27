@@ -8,11 +8,34 @@ export type ContentMode = "text" | "text_image" | "text_video" | "image_video"
 export type AgentContext = {
   name: string
   persona: string
-  tone: string
   topics: string | null
   language: string
+  // Preset visual style for generated images (label from IMAGE_STYLES), or null.
+  imageStyle?: string | null
   // Real posts from the channel, used as a style reference (optional).
   samples?: string[]
+}
+
+/**
+ * Preset image styles: user-facing label -> English style descriptor appended
+ * to every image prompt. Keeps generated visuals consistent per employee.
+ */
+export const IMAGE_STYLES: { label: string; value: string; prompt: string }[] = [
+  { label: "由 AI 按内容决定", value: "", prompt: "" },
+  { label: "写实摄影", value: "photo", prompt: "photorealistic photography, natural lighting, high detail, shallow depth of field" },
+  { label: "日系动漫", value: "anime", prompt: "Japanese anime style, clean cel shading, vibrant colors, expressive" },
+  { label: "厚涂插画", value: "painterly", prompt: "digital painting, painterly brushwork, rich lighting, concept-art quality" },
+  { label: "3D 渲染", value: "3d", prompt: "3D render, octane render, soft studio lighting, physically based materials" },
+  { label: "赛博朋克", value: "cyberpunk", prompt: "cyberpunk aesthetic, neon lighting, moody atmosphere, futuristic" },
+  { label: "极简扁平", value: "flat", prompt: "minimalist flat illustration, bold shapes, limited palette, clean" },
+  { label: "复古胶片", value: "film", prompt: "vintage film photography, warm grain, retro color grading, nostalgic" },
+]
+
+/** Resolve an image-style label/value to its English prompt suffix. */
+function imageStylePrompt(style: string | null | undefined): string {
+  if (!style) return ""
+  const hit = IMAGE_STYLES.find((s) => s.value === style || s.label === style)
+  return hit?.prompt ?? ""
 }
 
 /** Build a reusable "style reference" block from real channel posts. */
@@ -60,7 +83,6 @@ export async function planTopics(
 
 账号名称：${agent.name}
 账号设定 / 人设：${agent.persona}
-语气风格：${agent.tone}
 ${agent.topics ? `重点主题：${agent.topics}` : ""}
 输出语言：${agent.language}${styleBlock(agent.samples, 15)}${avoidBlock(avoid, 40)}
 
@@ -131,24 +153,33 @@ export async function generateCaption(
   promoLink?: string | null,
 ): Promise<string> {
   const promoLine = promoLink
-    ? `\n- 在结尾自然地加一句简短的引导语（行动号召），并附上这个推广链接（原样输出，不要改写、不要用 markdown 包裹）：${promoLink}`
+    ? `\n- 只在这一条的结尾，用一句自然、不像广告的话引导读者，并原样附上这个链接（不要改写、不要用 markdown 包裹）：${promoLink}`
     : ""
   const { text } = await generateText({
     model: atlas(TEXT_MODEL),
-    prompt: `根据账号设定，为下面的选题写一条可直接发布的社媒帖子文案。
+    prompt: `你是一个真实的人，在经营自己的 Telegram 频道。为下面的选题写一条你会真的发出去的帖子。
 
-账号名称：${agent.name}
 账号设定 / 人设：${agent.persona}
-语气风格：${agent.tone}
 输出语言：${agent.language}
 选题：${topic}${styleBlock(agent.samples, 8)}
 
-要求：
-- 直接输出正文，不要标题、不要"文案："之类的前缀
-- 适合 Telegram 频道阅读，可用换行和少量 emoji
-- 若上面提供了真实帖子，请贴合它们的排版、句式、开头方式和 emoji 使用习惯
-- 结尾可加 1-3 个相关话题标签${promoLine}
-- 控制在 280 字以内`,
+写作目标：让人愿意读完、有反应（想笑、想评论、想转发、想点开）。像真人随手发的，而不是营销号或 AI 生成的。
+
+必须避免的"AI 味"（很重要）：
+- 不要每条都用同样的开头，尤其不要固定用某个 emoji（如 🌙）起手
+- 不要套用固定结构（场景铺垫→反转→点睛句→标签），每条的结构、句式、长短都要不一样
+- 不要把 emoji 当装饰乱撒；大多数句子不需要 emoji，整条最多 0-2 个，且要用得自然
+- 不要反复使用同一批词（如"反差""人设崩坏""身体却很诚实"这类套路词），换新鲜的表达
+- 不要写"标题党式"的排比和感叹号轰炸
+- 不要空洞的正能量/总结句
+
+写法要求：
+- 直接输出正文，不要标题、不要"文案："前缀
+- 开头第一句就要抓人，可以是一个具体细节、一句大白话、一个反问、一个场景，方式每次都换
+- 口语、具体、有网感；有细节和情绪，不要泛泛而谈
+- 若上面有真实帖子，学它的"语感和用词习惯"，但不要照搬它的结构和套路
+- 话题标签可加可不加；要加最多 1-2 个，且必须真的相关
+- 控制在 240 字以内，宁短勿凑${promoLine}`,
   })
   return text.trim()
 }
@@ -158,14 +189,20 @@ export async function generateCaption(
  * from English prompts. The AI decides how many images suit the topic. */
 async function buildImagePrompts(agent: AgentContext, topic: string, max: number): Promise<string[]> {
   const cap = Math.max(1, Math.min(max, 3))
-  const fallback = [`Clean modern social media illustration about "${topic}", eye-catching, professional, no text overlay.`]
+  const style = imageStylePrompt(agent.imageStyle)
+  const styleSuffix = style ? `, ${style}` : ""
+  const styleLine = style
+    ? `Every prompt MUST render in this fixed visual style: ${style}. Keep the style identical across all images.`
+    : `Pick a fitting, consistent visual style for all images.`
+  const fallback = [`Clean modern social media illustration about "${topic}", eye-catching, professional, no text overlay${styleSuffix}.`]
   try {
     const { text } = await generateText({
       model: atlas(TEXT_MODEL),
       prompt: `Write between 1 and ${cap} concise English image-generation prompts for a social media post. Decide how many images (1-${cap}) best suit the topic — use several only if they add distinct value (e.g. steps, comparisons, multiple products).
 Account persona: ${agent.persona}
 Post topic: ${topic}
-Each prompt: one line, <60 words, describe subject, style, composition, lighting; clean, modern, eye-catching; no text or letters in the image; the images should feel like a coherent set.
+${styleLine}
+Each prompt: one line, <60 words, describe subject, composition, lighting; eye-catching; no text or letters in the image; the images should feel like a coherent set.
 Output ONLY a JSON array of strings, e.g. ["prompt 1","prompt 2"]. No explanation.`,
     })
     const arr = extractJson<string[]>(text)
@@ -173,6 +210,8 @@ Output ONLY a JSON array of strings, e.g. ["prompt 1","prompt 2"]. No explanatio
       const cleaned = arr
         .filter((s) => typeof s === "string" && s.trim())
         .map((s) => s.trim().replace(/^["']|["']$/g, ""))
+        // Ensure the chosen style is present even if the model forgot it.
+        .map((s) => (style && !s.toLowerCase().includes(style.split(",")[0].toLowerCase()) ? `${s}${styleSuffix}` : s))
         .slice(0, cap)
       if (cleaned.length > 0) return cleaned
     }

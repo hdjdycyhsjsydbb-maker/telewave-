@@ -45,7 +45,6 @@ export async function getTargets() {
 export type AgentInput = {
   name: string
   persona: string
-  tone: string
   topics: string
   modes: string[]
   postsPerDay: number
@@ -57,6 +56,7 @@ export type AgentInput = {
   maxImages: number
   promoLinks: string
   promoRatio: number
+  imageStyle: string
   language: string
 }
 
@@ -106,7 +106,9 @@ export async function saveAgent(input: AgentInput, id?: number) {
     userId,
     name: input.name.trim(),
     persona: input.persona.trim(),
-    tone: input.tone,
+    // tone is deprecated (removed from the UI); keep a neutral default so the
+    // NOT NULL column stays satisfied without influencing generation.
+    tone: "自然",
     topics: input.topics.trim() || null,
     modes: input.modes.join(",") || "text",
     postsPerDay: input.postsPerDay,
@@ -120,6 +122,7 @@ export async function saveAgent(input: AgentInput, id?: number) {
     maxImages: Math.max(1, Math.min(3, input.maxImages || 3)),
     promoLinks: input.promoLinks.trim() || null,
     promoRatio: Math.max(0, Math.min(100, input.promoRatio ?? 25)),
+    imageStyle: input.imageStyle?.trim() || null,
     language: input.language,
   }
 
