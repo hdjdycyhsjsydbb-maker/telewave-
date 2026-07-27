@@ -430,9 +430,22 @@ function AnalyzeCard({
   )
 }
 
-function ImportCard({ targets, posts }: { targets: Target[]; posts: ChannelPost[] }) {
+function ImportCard({
+  targets,
+  posts,
+  channel,
+  onChannelChange,
+}: {
+  targets: Target[]
+  posts: ChannelPost[]
+  // Controlled by the employee's channel binding so a new (unbound) employee
+  // starts empty instead of borrowing another channel's collected posts.
+  channel: string
+  onChannelChange: (v: string) => void
+}) {
   const router = useRouter()
-  const [target, setTarget] = useState<string>(targets.length > 0 ? String(targets[0].chatId) : "")
+  const target = channel
+  const setTarget = onChannelChange
   const [text, setText] = useState("")
   const [deletingId, setDeletingId] = useState<number | null>(null)
   // "single" = the whole box is ONE post (best for long multi-line posts);
@@ -725,7 +738,7 @@ function SetupForm({
 
   return (
     <div className="flex flex-col gap-5">
-      <ImportCard targets={targets} posts={posts} />
+      <ImportCard targets={targets} posts={posts} channel={chatId} onChannelChange={setChatId} />
 
       <AnalyzeCard contentStats={contentStats} onApply={applyAnalysis} />
 

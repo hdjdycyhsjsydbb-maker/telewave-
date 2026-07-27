@@ -153,7 +153,7 @@ export async function generateCaption(
   promoLink?: string | null,
 ): Promise<string> {
   const promoLine = promoLink
-    ? `\n- 只在这一条的结尾，用一句自然、不像广告的话引导读者，并原样附上这个链接（不要改写、不要用 markdown 包裹）：${promoLink}`
+    ? `\n- 这是一条推广帖：正文写完后必须另起一行，用一句自然、不像硬广的话引导读者去体验，并原样附上这个链接（必须保留、不要改写、不要用 markdown 包裹、不要省略）：${promoLink}`
     : ""
   const { text } = await generateText({
     model: atlas(TEXT_MODEL),
@@ -165,7 +165,7 @@ export async function generateCaption(
 
 写作目标：让人愿意读完、有反应（想笑、想评论、想转发、想点开）。像真人随手发的，而不是营销号或 AI 生成的。
 
-必须避免的"AI 味"（很重要）：
+必须避免的"AI 味"（很���要）：
 - 不要每条都用同样的开头，尤其不要固定用某个 emoji（如 🌙）起手
 - 不要套用固定结构（场景铺垫→反转→点睛句→标签），每条的结构、句式、长短都要不一样
 - 不要把 emoji 当装饰乱撒；大多数句子不需要 emoji，整条最多 0-2 个，且要用得自然
@@ -181,7 +181,13 @@ export async function generateCaption(
 - 话题标签可加可不加；要加最多 1-2 个，且必须真的相关
 - 控制在 240 字以内，宁短勿凑${promoLine}`,
   })
-  return text.trim()
+  let out = text.trim()
+  // Safety net: a promo post MUST carry its link. If the model dropped it,
+  // append it on its own line so promotion never silently disappears.
+  if (promoLink && !out.includes(promoLink)) {
+    out = `${out}\n\n${promoLink}`
+  }
+  return out
 }
 
 /** Turn a (possibly Chinese) topic into 1..max concise English image prompts,
