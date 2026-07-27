@@ -6,6 +6,7 @@ import Image from "next/image"
 import {
   Bot,
   Play,
+  Plus,
   Sparkles,
   Send,
   Trash2,
@@ -38,6 +39,7 @@ import {
 import {
   saveAgent,
   setAutopilot,
+  deleteAgent,
   analyzeChannel,
   importChannelPosts,
   deleteChannelPost,
@@ -45,12 +47,12 @@ import {
 } from "@/app/actions/agent"
 import { planBatch, generateDraft, publishDraft, deleteDraft, runAgentOnce } from "@/app/actions/pipeline"
 import { AutomationClient } from "@/components/automation/automation-client"
+import { cn } from "@/lib/utils"
 
 type Agent = {
   id: number
   name: string
   persona: string
-  tone: string
   topics: string | null
   modes: string
   postsPerDay: number
@@ -62,6 +64,7 @@ type Agent = {
   maxImages: number
   promoLinks: string | null
   promoRatio: number
+  imageStyle: string | null
   language: string
   chatTitle: string | null
   lastRunAt: Date | null
@@ -87,6 +90,7 @@ type RuleRow = {
 
 type Draft = {
   id: number
+  agentId: number
   topic: string | null
   kind: string
   mode: string
@@ -122,10 +126,22 @@ const ALL_MODES = [
   { value: "image_video", label: "图片 + 视频", icon: Video },
 ]
 
-const TONES = ["专业友好", "轻松活泼", "权威严谨", "幽默风趣", "温暖亲和", "简洁犀利"]
+// Image style presets (labels/values must match IMAGE_STYLES in lib/generate.ts,
+// which owns the English prompt suffix used at generation time).
+const IMAGE_STYLES = [
+  { value: "", label: "由 AI 按内容决定" },
+  { value: "photo", label: "写实摄影" },
+  { value: "anime", label: "日系动漫" },
+  { value: "painterly", label: "厚涂插画" },
+  { value: "3d", label: "3D 渲染" },
+  { value: "cyberpunk", label: "赛博朋克" },
+  { value: "flat", label: "极简扁平" },
+  { value: "film", label: "复古胶片" },
+]
+
 
 export function AgentClient({
-  agent,
+  agents,
   targets,
   drafts,
   contentStats,
@@ -134,7 +150,7 @@ export function AgentClient({
   rules,
   posts,
 }: {
-  agent: Agent | null
+  agents: Agent[]
   targets: Target[]
   drafts: Draft[]
   contentStats: ContentStat[]
@@ -144,52 +160,121 @@ export function AgentClient({
   posts: ChannelPost[]
 }) {
   const router = useRouter()
-  const [tab, setTab] = useState(agent ? "console" : "setup")
+  // Selected employee. `null` = "new employee" mode (empty setup form).
+  const [selectedId, setSelectedId] = useState<number | null>(agents[0]?.id ?? null)
+  const [tab, setTab] = useState(agents.length > 0 ? "console" : "setup")
+  const [pending, startTransition] = useTransition()
+
+  const selected = agents.find((a) => a.id === selectedId) ?? null
+  const agentDrafts = selected ? drafts.filter((d) => d.agentId === selected.id) : []
+
+  function newEmployee() {
+    setSelectedId(null)
+    setTab("setup")
+  }
+
+  function removeEmployee(id: number, name: string) {
+    if (!confirm(`确定删除员工「${name}」？其草稿和排期也会一并删除。`)) return
+    startTransition(async () => {
+      await deleteAgent(id)
+      setSelectedId(null)
+      router.refresh()
+    })
+  }
 
   return (
-    <Tabs value={tab} onValueChange={setTab} className="gap-6">
-      <TabsList>
-        <TabsTrigger value="setup">
-          <Bot className="mr-1.5 size-4" />
-          员工设定
-        </TabsTrigger>
-        <TabsTrigger value="console">
-          <Zap className="mr-1.5 size-4" />
-          工作台
-        </TabsTrigger>
-        <TabsTrigger value="interact">
-          <MessagesSquare className="mr-1.5 size-4" />
-          群互动
-        </TabsTrigger>
-      </TabsList>
+    <div className="flex flex-col gap-5">
+      {/* Employee selector: one chip per channel-bound employee + new button. */}
+      <div className="flex flex-wrap items-center gap-2">
+        {agents.map((a) => (
+          <button
+            key={a.id}
+            type="button"
+            onClick={() => { setSelectedId(a.id); setTab("console") }}
+            className={cn(
+              "group flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm transition-colors",
+              selectedId === a.id
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-border bg-card text-foreground hover:bg-secondary",
+            )}
+          >
+            <Bot className="size-4" />
+            <span className="font-medium">{a.name}</span>
+            <span
+              className={cn(
+                "rounded-full px-1.5 text-xs",
+                selectedId === a.id ? "bg-primary-foreground/20" : "bg-secondary text-muted-foreground",
+              )}
+            >
+              {a.chatTitle ?? "未绑频道"}
+            </span>
+          </button>
+        ))}
+        <Button variant="outline" size="sm" onClick={newEmployee} className={cn(selectedId === null && "border-primary text-primary")}>
+          <Plus className="mr-1.5 size-4" />
+          新建员工
+        </Button>
+      </div>
 
-      <TabsContent value="setup">
-        <SetupForm
-          agent={agent}
-          targets={targets}
-          contentStats={contentStats}
-          posts={posts}
-          onSaved={() => { setTab("console"); router.refresh() }}
-        />
-      </TabsContent>
-
-      <TabsContent value="console">
-        {agent ? (
-          <Console agent={agent} drafts={drafts} />
-        ) : (
-          <EmptyConsole onGoSetup={() => setTab("setup")} />
-        )}
-      </TabsContent>
-
-      <TabsContent value="interact">
-        <div className="flex flex-col gap-2">
-          <p className="text-sm text-muted-foreground text-pretty">
-            当有人加入或在群里发消息时，机器人自动回复。这里配置迎新语和关键词自动回复。
-          </p>
-          <AutomationClient bots={bots} chats={chats} rules={rules} />
+      <Tabs value={tab} onValueChange={setTab} className="gap-6">
+        <div className="flex items-center justify-between gap-2">
+          <TabsList>
+            <TabsTrigger value="setup">
+              <Bot className="mr-1.5 size-4" />
+              {selected ? "员工设定" : "新建员工"}
+            </TabsTrigger>
+            <TabsTrigger value="console">
+              <Zap className="mr-1.5 size-4" />
+              工作台
+            </TabsTrigger>
+            <TabsTrigger value="interact">
+              <MessagesSquare className="mr-1.5 size-4" />
+              群互动
+            </TabsTrigger>
+          </TabsList>
+          {selected && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={pending}
+              onClick={() => removeEmployee(selected.id, selected.name)}
+              className="text-muted-foreground hover:text-destructive"
+            >
+              <Trash2 className="mr-1.5 size-4" />
+              删除员工
+            </Button>
+          )}
         </div>
-      </TabsContent>
-    </Tabs>
+
+        <TabsContent value="setup">
+          <SetupForm
+            key={selected?.id ?? "new"}
+            agent={selected}
+            targets={targets}
+            contentStats={contentStats}
+            posts={posts}
+            onSaved={(id) => { if (id) setSelectedId(id); setTab("console"); router.refresh() }}
+          />
+        </TabsContent>
+
+        <TabsContent value="console">
+          {selected ? (
+            <Console agent={selected} drafts={agentDrafts} />
+          ) : (
+            <EmptyConsole onGoSetup={() => setTab("setup")} />
+          )}
+        </TabsContent>
+
+        <TabsContent value="interact">
+          <div className="flex flex-col gap-2">
+            <p className="text-sm text-muted-foreground text-pretty">
+              当有人加入或在群里发消息��，机器人自动回复。这里配置迎新语和关键词自动回复。
+            </p>
+            <AutomationClient bots={bots} chats={chats} rules={rules} />
+          </div>
+        </TabsContent>
+      </Tabs>
+    </div>
   )
 }
 
@@ -261,7 +346,7 @@ function AnalyzeCard({
 
       {total === 0 ? (
         <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
-          还没有捕获到频道内容。请把机器人设为频道管理员，之后在频道里发布几条�����子——系统会自动收集，再回来分析。
+          还没有捕获到频道内容。请把机器人设为频道管��员，之后在频道里发布几条�����子——系统会自动收集，再回来分析。
           <span className="mt-1 block text-xs">（Telegram 限制：机器人无法读取加入前的历史消息。）</span>
         </div>
       ) : (
@@ -345,9 +430,22 @@ function AnalyzeCard({
   )
 }
 
-function ImportCard({ targets, posts }: { targets: Target[]; posts: ChannelPost[] }) {
+function ImportCard({
+  targets,
+  posts,
+  channel,
+  onChannelChange,
+}: {
+  targets: Target[]
+  posts: ChannelPost[]
+  // Controlled by the employee's channel binding so a new (unbound) employee
+  // starts empty instead of borrowing another channel's collected posts.
+  channel: string
+  onChannelChange: (v: string) => void
+}) {
   const router = useRouter()
-  const [target, setTarget] = useState<string>(targets.length > 0 ? String(targets[0].chatId) : "")
+  const target = channel
+  const setTarget = onChannelChange
   const [text, setText] = useState("")
   const [deletingId, setDeletingId] = useState<number | null>(null)
   // "single" = the whole box is ONE post (best for long multi-line posts);
@@ -569,11 +667,11 @@ function SetupForm({
   targets: Target[]
   contentStats: ContentStat[]
   posts: ChannelPost[]
-  onSaved: () => void
+  onSaved: (id?: number) => void
 }) {
   const [name, setName] = useState(agent?.name ?? "")
   const [persona, setPersona] = useState(agent?.persona ?? "")
-  const [tone, setTone] = useState(agent?.tone ?? "专业友好")
+  const [imageStyle, setImageStyle] = useState(agent?.imageStyle ?? "")
   const [topics, setTopics] = useState(agent?.topics ?? "")
   const [modes, setModes] = useState<string[]>(agent?.modes.split(",").filter(Boolean) ?? ["text", "text_image"])
   const [postsPerDay, setPostsPerDay] = useState(agent?.postsPerDay ?? 2)
@@ -594,7 +692,6 @@ function SetupForm({
 
   function applyAnalysis(a: { persona: string; tone: string; topics: string }) {
     setPersona(a.persona)
-    setTone(a.tone)
     if (a.topics) setTopics(a.topics)
     if (!name.trim()) {
       const t = contentStats[0]?.chatTitle
@@ -615,7 +712,6 @@ function SetupForm({
     const input: AgentInput = {
       name,
       persona,
-      tone,
       topics,
       modes,
       postsPerDay,
@@ -627,21 +723,22 @@ function SetupForm({
       maxImages,
       promoLinks,
       promoRatio,
+      imageStyle,
       language,
     }
     start(async () => {
-      const res = await saveAgent(input)
+      const res = await saveAgent(input, agent?.id)
       if (!res.ok) {
         setError(res.error ?? "保存失败")
         return
       }
-      onSaved()
+      onSaved(res.id)
     })
   }
 
   return (
     <div className="flex flex-col gap-5">
-      <ImportCard targets={targets} posts={posts} />
+      <ImportCard targets={targets} posts={posts} channel={chatId} onChannelChange={setChatId} />
 
       <AnalyzeCard contentStats={contentStats} onApply={applyAnalysis} />
 
@@ -657,26 +754,27 @@ function SetupForm({
             value={persona}
             onChange={(e) => setPersona(e.target.value)}
             rows={5}
-            placeholder="描述这个 AI 员工是谁、为哪个账号服务、目标受众、内容方向、要达成的目标。例如：你是一个专注 AI 前沿资讯的频道主理人，面向中文科技爱好者，每天分享最新 AI 产品、通俗解读趋势，语气专业但接地气，目标是把频道做成大家追更 AI 动态的第一站。"
+            placeholder="描述这个 AI 员工是谁、为哪个账号服务、目标受众、内容方向、要达成的目标。例如：你是一个专注 AI 前沿资讯的频道主理人，面向中文科技爱好者，每天分享最新 AI 产品、通俗解读趋势，语气专业但接地气���目标是把频道做成大家追更 AI 动态的第一站。"
           />
           <p className="text-xs text-muted-foreground">这���驱动所有规划与生成的核心，写得越具体，产出越贴合你的需求。</p>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium text-foreground">语气风格</label>
-            <Select value={tone} onValueChange={(v) => setTone(v ?? "专业友好")}>
+            <label className="text-sm font-medium text-foreground">配图风格</label>
+            <Select value={imageStyle} onValueChange={(v) => setImageStyle(v ?? "")}>
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {TONES.map((t) => (
-                  <SelectItem key={t} value={t}>
-                    {t}
+                {IMAGE_STYLES.map((s) => (
+                  <SelectItem key={s.value || "auto"} value={s.value}>
+                    {s.label}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
+            <p className="text-xs text-muted-foreground text-pretty">所有配图统一使用这个视觉风格，保持频道观感一致。</p>
           </div>
           <div className="flex flex-col gap-2">
             <label className="text-sm font-medium text-foreground">输出语言</label>
@@ -884,7 +982,7 @@ function Console({ agent, drafts }: { agent: Agent; drafts: Draft[] }) {
   function toggleAuto(v: boolean) {
     setAutopilotState(v)
     start(async () => {
-      await setAutopilot(v)
+      await setAutopilot(agent.id, v)
       router.refresh()
     })
   }
@@ -940,7 +1038,7 @@ function Console({ agent, drafts }: { agent: Agent; drafts: Draft[] }) {
             variant="outline"
             size="sm"
             disabled={pending}
-            onClick={() => run("plan", () => planBatch())}
+            onClick={() => run("plan", () => planBatch(agent.id))}
           >
             {busy === "plan" ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <Sparkles className="mr-1.5 size-4" />}
             规划选题
@@ -948,7 +1046,7 @@ function Console({ agent, drafts }: { agent: Agent; drafts: Draft[] }) {
           <Button
             size="sm"
             disabled={pending}
-            onClick={() => run("run", () => runAgentOnce(true))}
+            onClick={() => run("run", () => runAgentOnce(agent.id, true))}
           >
             {busy === "run" ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <Play className="mr-1.5 size-4" />}
             立即运行一轮

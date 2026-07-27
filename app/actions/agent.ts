@@ -1,6 +1,6 @@
 "use server"
 
-import { and, desc, eq, sql } from "drizzle-orm"
+import { and, asc, desc, eq, ne, sql } from "drizzle-orm"
 import { revalidatePath } from "next/cache"
 import { generateText } from "ai"
 import { db } from "@/lib/db"
@@ -18,6 +18,12 @@ export async function getAgent() {
   const userId = await getUserId()
   const rows = await db.select().from(agents).where(eq(agents.userId, userId)).limit(1)
   return rows[0] ?? null
+}
+
+/** All AI employees for the owner, oldest first (stable list order). */
+export async function getAgents() {
+  const userId = await getUserId()
+  return db.select().from(agents).where(eq(agents.userId, userId)).orderBy(asc(agents.id))
 }
 
 export async function getTargets() {
@@ -39,7 +45,6 @@ export async function getTargets() {
 export type AgentInput = {
   name: string
   persona: string
-  tone: string
   topics: string
   modes: string[]
   postsPerDay: number
@@ -51,13 +56,35 @@ export type AgentInput = {
   maxImages: number
   promoLinks: string
   promoRatio: number
+  imageStyle: string
   language: string
 }
 
-export async function saveAgent(input: AgentInput) {
+export async function saveAgent(input: AgentInput, id?: number) {
   const userId = await getUserId()
   if (!input.name.trim() || !input.persona.trim()) {
     return { ok: false as const, error: "请填写名称和人设" }
+  }
+
+  // Enforce one-employee-per-channel: a channel can only be bound to a single
+  // agent. Reject if another agent already owns this channel.
+  if (input.chatId != null) {
+    const conflict = (
+      await db
+        .select({ id: agents.id, name: agents.name })
+        .from(agents)
+        .where(
+          and(
+            eq(agents.userId, userId),
+            eq(agents.chatId, input.chatId),
+            id ? ne(agents.id, id) : sql`true`,
+          ),
+        )
+        .limit(1)
+    )[0]
+    if (conflict) {
+      return { ok: false as const, error: `该频道已绑定给员工「${conflict.name}」，一个频道只能由一个员工负责。` }
+    }
   }
 
   // Resolve the target chat + bot for publishing.
@@ -79,7 +106,9 @@ export async function saveAgent(input: AgentInput) {
     userId,
     name: input.name.trim(),
     persona: input.persona.trim(),
-    tone: input.tone,
+    // tone is deprecated (removed from the UI); keep a neutral default so the
+    // NOT NULL column stays satisfied without influencing generation.
+    tone: "自然",
     topics: input.topics.trim() || null,
     modes: input.modes.join(",") || "text",
     postsPerDay: input.postsPerDay,
@@ -93,22 +122,36 @@ export async function saveAgent(input: AgentInput) {
     maxImages: Math.max(1, Math.min(3, input.maxImages || 3)),
     promoLinks: input.promoLinks.trim() || null,
     promoRatio: Math.max(0, Math.min(100, input.promoRatio ?? 25)),
+    imageStyle: input.imageStyle?.trim() || null,
     language: input.language,
   }
 
-  const existing = await getAgent()
-  if (existing) {
-    await db.update(agents).set(values).where(eq(agents.id, existing.id))
-  } else {
-    await db.insert(agents).values(values)
+  if (id != null) {
+    // Update only if the agent belongs to this owner.
+    await db.update(agents).set(values).where(and(eq(agents.id, id), eq(agents.userId, userId)))
+    revalidatePath("/agent")
+    revalidatePath("/calendar")
+    return { ok: true as const, id }
   }
+  const inserted = await db.insert(agents).values(values).returning({ id: agents.id })
   revalidatePath("/agent")
+  revalidatePath("/calendar")
+  return { ok: true as const, id: inserted[0]?.id }
+}
+
+/** Delete an AI employee and all of its drafts (scoped to the owner). */
+export async function deleteAgent(id: number) {
+  const userId = await getUserId()
+  await db.delete(drafts).where(and(eq(drafts.userId, userId), eq(drafts.agentId, id)))
+  await db.delete(agents).where(and(eq(agents.id, id), eq(agents.userId, userId)))
+  revalidatePath("/agent")
+  revalidatePath("/calendar")
   return { ok: true as const }
 }
 
-export async function setAutopilot(enabled: boolean) {
+export async function setAutopilot(agentId: number, enabled: boolean) {
   const userId = await getUserId()
-  await db.update(agents).set({ autopilot: enabled }).where(eq(agents.userId, userId))
+  await db.update(agents).set({ autopilot: enabled }).where(and(eq(agents.id, agentId), eq(agents.userId, userId)))
   revalidatePath("/agent")
   return { ok: true as const }
 }

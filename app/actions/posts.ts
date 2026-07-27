@@ -130,7 +130,7 @@ export async function generateImagesForPost(topic: string, count: number) {
   if (!text) return { ok: false as const, error: "请先填写内容，AI 才能据此配图" }
   const max = Math.max(1, Math.min(3, count || 1))
   const { images, error } = await generatePostImages(
-    { name: "频道", persona: text, tone: "", topics: null, language: "中文" },
+    { name: "频道", persona: text, topics: null, language: "中文" },
     text,
     max,
   )

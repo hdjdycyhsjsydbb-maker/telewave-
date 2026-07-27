@@ -52,9 +52,9 @@ function ctx(a: typeof agents.$inferSelect, samples: string[] = []): AgentContex
   return {
     name: a.name,
     persona: a.persona,
-    tone: a.tone,
     topics: a.topics,
     language: a.language,
+    imageStyle: a.imageStyle,
     samples,
   }
 }
@@ -108,21 +108,22 @@ function planSchedule(
   return out
 }
 
-/** Recent topics (most recent first) to feed the planner so it avoids repeats. */
-async function recentTopics(userId: string, limit = 40): Promise<string[]> {
+/** Recent topics for one agent (most recent first) so the planner avoids
+ * repeats within that channel. */
+async function recentTopics(userId: string, agentId: number, limit = 40): Promise<string[]> {
   const rows = await db
     .select({ topic: drafts.topic })
     .from(drafts)
-    .where(and(eq(drafts.userId, userId), isNotNull(drafts.topic)))
+    .where(and(eq(drafts.userId, userId), eq(drafts.agentId, agentId), isNotNull(drafts.topic)))
     .orderBy(desc(drafts.createdAt))
     .limit(limit)
   return rows.map((r) => r.topic).filter((t): t is string => !!t && t.trim().length > 0)
 }
 
-/** Plan a batch of topics into 'planned' drafts. */
-export async function planBatch(count?: number) {
+/** Plan a batch of topics into 'planned' drafts for a specific agent. */
+export async function planBatch(agentId: number, count?: number) {
   const userId = await getUserId()
-  const agent = (await db.select().from(agents).where(eq(agents.userId, userId)).limit(1))[0]
+  const agent = (await db.select().from(agents).where(and(eq(agents.id, agentId), eq(agents.userId, userId))).limit(1))[0]
   if (!agent) return { ok: false as const, error: "请先创建 AI 员工" }
   if (!hasAtlasKey()) return { ok: false as const, error: "AI 未配置：缺少 ATLASCLOUD_API_KEY" }
 
@@ -130,7 +131,7 @@ export async function planBatch(count?: number) {
   try {
     const samples = await getStyleSamples(userId, agent)
     // Avoid repeating recent topics so each run brings fresh angles.
-    const avoid = await recentTopics(userId, 40)
+    const avoid = await recentTopics(userId, agent.id, 40)
     // How many of this batch should be promotional. Only weave promo when the
     // agent actually has links configured; otherwise plan pure content.
     const hasLinks = !!agent.promoLinks && agent.promoLinks.trim().length > 0
@@ -145,7 +146,7 @@ export async function planBatch(count?: number) {
       await db
         .select({ s: drafts.scheduledAt })
         .from(drafts)
-        .where(and(eq(drafts.userId, userId), isNotNull(drafts.scheduledAt), inArray(drafts.status, ["planned", "ready", "generating"])))
+        .where(and(eq(drafts.userId, userId), eq(drafts.agentId, agent.id), isNotNull(drafts.scheduledAt), inArray(drafts.status, ["planned", "ready", "generating"])))
         .orderBy(desc(drafts.scheduledAt))
         .limit(1)
     )[0]?.s
@@ -300,9 +301,9 @@ export async function publishDraft(draftId: number) {
  * pending one, and (if autopilot) publish ready drafts. Designed to be called
  * repeatedly by cron. Does a bounded amount of work per call to stay fast.
  */
-export async function runAgentOnce(force = false) {
+export async function runAgentOnce(agentId: number, force = false) {
   const userId = await getUserId()
-  const agent = (await db.select().from(agents).where(eq(agents.userId, userId)).limit(1))[0]
+  const agent = (await db.select().from(agents).where(and(eq(agents.id, agentId), eq(agents.userId, userId))).limit(1))[0]
   if (!agent) return { ok: false as const, error: "没有 AI 员工" }
   if (!force && !agent.autopilot) return { ok: true as const, skipped: "自动驾驶已关闭" }
   if (!hasAtlasKey()) return { ok: false as const, error: "AI 未配置" }
@@ -314,18 +315,18 @@ export async function runAgentOnce(force = false) {
     : hour >= agent.activeFrom || hour < agent.activeTo
   if (!force && !inWindow) return { ok: true as const, skipped: "不在活跃时段" }
 
-  // 1) Ensure a backlog of planned drafts exists.
+  // 1) Ensure a backlog of planned drafts exists for THIS agent.
   const pending = await db
     .select()
     .from(drafts)
-    .where(and(eq(drafts.userId, userId), inArray(drafts.status, ["planned", "ready"])))
+    .where(and(eq(drafts.userId, userId), eq(drafts.agentId, agent.id), inArray(drafts.status, ["planned", "ready"])))
   if (pending.length === 0) {
-    const planned = await planBatch(agent.postsPerDay)
+    const planned = await planBatch(agent.id, agent.postsPerDay)
     if (!planned.ok) return planned
   }
 
-  // 2) Publish everything that is now due (scheduledAt <= now). Generate content
-  //    on demand if a due draft hasn't been generated yet. Autopilot only.
+  // 2) Publish everything now due for THIS agent. Generate content on demand if
+  //    a due draft hasn't been generated yet. Autopilot only.
   if (agent.autopilot || force) {
     const due = await db
       .select()
@@ -333,6 +334,7 @@ export async function runAgentOnce(force = false) {
       .where(
         and(
           eq(drafts.userId, userId),
+          eq(drafts.agentId, agent.id),
           isNotNull(drafts.scheduledAt),
           lte(drafts.scheduledAt, new Date()),
           inArray(drafts.status, ["planned", "ready", "generating"]),
@@ -349,13 +351,12 @@ export async function runAgentOnce(force = false) {
     }
   }
 
-  // 3) Pre-generate the next upcoming planned draft so its content is ready
-  //    ahead of its scheduled slot (also nice for manual review).
+  // 3) Pre-generate the next upcoming planned draft for THIS agent.
   const next = (
     await db
       .select()
       .from(drafts)
-      .where(and(eq(drafts.userId, userId), eq(drafts.status, "planned")))
+      .where(and(eq(drafts.userId, userId), eq(drafts.agentId, agent.id), eq(drafts.status, "planned")))
       .orderBy(asc(drafts.scheduledAt))
       .limit(1)
   )[0]
@@ -368,9 +369,28 @@ export async function runAgentOnce(force = false) {
   return { ok: true as const }
 }
 
-export async function getDrafts() {
+/**
+ * Run one cycle for every AI employee. Used by cron so all channels advance on
+ * schedule. Non-autopilot agents are skipped inside runAgentOnce.
+ */
+export async function runAllAgents() {
   const userId = await getUserId()
-  return db.select().from(drafts).where(eq(drafts.userId, userId)).orderBy(desc(drafts.createdAt)).limit(60)
+  const all = await db.select({ id: agents.id }).from(agents).where(eq(agents.userId, userId))
+  const results: { id: number; ok: boolean }[] = []
+  for (const a of all) {
+    const res = await runAgentOnce(a.id, false)
+    results.push({ id: a.id, ok: res.ok })
+  }
+  return { ok: true as const, count: results.length }
+}
+
+/** Drafts for a specific agent (or all agents when agentId is omitted). */
+export async function getDrafts(agentId?: number) {
+  const userId = await getUserId()
+  const where = agentId != null
+    ? and(eq(drafts.userId, userId), eq(drafts.agentId, agentId))
+    : eq(drafts.userId, userId)
+  return db.select().from(drafts).where(where).orderBy(desc(drafts.createdAt)).limit(60)
 }
 
 /**
