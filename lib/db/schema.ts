@@ -194,7 +194,7 @@ export const agents = pgTable('agents', {
   // Percent of planned posts that should be promotional (0-100). The rest are
   // pure value/engagement content so the channel doesn't feel like spam.
   promoRatio: integer('promoRatio').notNull().default(25),
-  language: text('language').notNull().default('��文'),
+  language: text('language').notNull().default('中文'),
   lastRunAt: timestamp('lastRunAt'),
   createdAt: timestamp('createdAt').notNull().defaultNow(),
 })
