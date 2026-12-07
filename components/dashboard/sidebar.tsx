@@ -7,6 +7,7 @@ import {
   Sparkles,
   CalendarClock,
   Layers,
+  IdCard,
   Radio,
   BotMessageSquare,
   ChartColumn,
@@ -29,6 +30,7 @@ const navGroups = [
     label: "内容运营",
     items: [
       { href: "/", label: "概览", icon: LayoutDashboard },
+      { href: "/cards", label: "角色卡排期", icon: IdCard },
       { href: "/studio", label: "AI 内容工作室", icon: Sparkles },
       { href: "/calendar", label: "排期日历", icon: CalendarClock },
       { href: "/pool", label: "常青内容池", icon: Layers },
