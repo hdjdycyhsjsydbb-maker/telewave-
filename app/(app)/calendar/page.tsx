@@ -10,7 +10,12 @@ function draftStatus(s: string): string {
   return "scheduled" // planned | generating | ready
 }
 
-export default async function CalendarPage() {
+export default async function CalendarPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ when?: string }>
+}) {
+  const { when } = await searchParams
   const [chatRows, postRows, draftRows] = await Promise.all([
     getChatsForUser(),
     getPosts(),
@@ -51,5 +56,5 @@ export default async function CalendarPage() {
     sentAt: d.publishedAt ? new Date(d.publishedAt).toISOString() : null,
   }))
 
-  return <CalendarClient chats={chats} posts={[...manualPosts, ...aiPosts]} />
+  return <CalendarClient chats={chats} posts={[...manualPosts, ...aiPosts]} startTomorrow={when === "tomorrow"} />
 }
