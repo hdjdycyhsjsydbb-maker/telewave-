@@ -156,8 +156,19 @@ export async function sendDuePosts() {
 
   let sent = 0
   for (const post of due) {
-    const res = await deliver(post.userId, post)
-    if (res.ok) sent++
+    const claimed = await db
+      .update(posts)
+      .set({ status: "sending" })
+      .where(and(eq(posts.id, post.id), eq(posts.status, "scheduled")))
+      .returning()
+    if (claimed.length === 0) continue
+    try {
+      const res = await deliver(post.userId, claimed[0])
+      if (res.ok) sent++
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "发送失败"
+      await db.update(posts).set({ status: "failed", error: msg }).where(eq(posts.id, post.id))
+    }
   }
   return { processed: due.length, sent }
 }

@@ -1,11 +1,12 @@
 import { sendDuePosts } from "@/app/actions/posts"
+import { publishDueCards } from "@/app/actions/cards"
 import { runAgentOnce } from "@/app/actions/pipeline"
 
 export const dynamic = "force-dynamic"
 
 /**
  * Publish trigger, run on a schedule by Vercel Cron (see vercel.json). Vercel's
- * Hobby plan only allows a cron to run once per day, so this fires daily.
+ * Pro can run this every 30 minutes. Hobby only runs the first cron once per day.
  *
  * Auth: Vercel Cron automatically sends `Authorization: Bearer <CRON_SECRET>`
  * when CRON_SECRET is set in the project's env vars. A ?secret=<secret> query
@@ -26,10 +27,12 @@ async function handle(req: Request) {
 
   // 1) Send any manually-scheduled posts that are due.
   const posts = await sendDuePosts()
-  // 2) Run one autopilot cycle for the AI employee (plans, generates, publishes).
+  // 2) Send prepared character-card posts that are due.
+  const cards = await publishDueCards()
+  // 3) Run one autopilot cycle for the AI employee (plans, generates, publishes).
   const agent = await runAgentOnce()
 
-  return Response.json({ ok: true, posts, agent, at: new Date().toISOString() })
+  return Response.json({ ok: true, posts, cards, agent, at: new Date().toISOString() })
 }
 
 export async function GET(req: Request) {

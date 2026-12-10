@@ -286,6 +286,32 @@ export const workspaceMessages = pgTable('workspace_messages', {
   createdAt: timestamp('createdAt').notNull().defaultNow(),
 })
 
+// Prepared character-card posts. Raw notes stay here; `content` is the
+// Telegram-ready version written before the scheduled send.
+export const cardPosts = pgTable('card_posts', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  name: text('name'),
+  rawText: text('rawText').notNull(),
+  inviteLinks: text('inviteLinks').notNull(),
+  content: text('content'),
+  botId: integer('botId').notNull(),
+  chatId: bigint('chatId', { mode: 'number' }).notNull(),
+  chatTitle: text('chatTitle'),
+  scheduledAt: timestamp('scheduledAt').notNull(),
+  status: text('status').notNull().default('ready'), // ready | sending | sent | failed
+  error: text('error'),
+  messageId: bigint('messageId', { mode: 'number' }),
+  sentAt: timestamp('sentAt'),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+})
+
+export const channelPrefs = pgTable('channel_prefs', {
+  userId: text('userId').primaryKey(),
+  inviteLinks: text('inviteLinks'),
+  updatedAt: timestamp('updatedAt').notNull().defaultNow(),
+})
+
 // Project-level knowledge documents (imported md/zip). These are automatically
 // used as background context for every conversation inside the project —
 // mirroring Grok's per-project files.
