@@ -99,7 +99,7 @@ export function ChannelsClient({ bots, chats }: { bots: BotRow[]; chats: ChatRow
           </div>
           <Button type="submit" disabled={pending}>
             <Plus className="size-4" />
-            {pending ? "验证中…" : "连接"}
+            {pending ? "验证中…" : "连接机器人"}
           </Button>
         </form>
         {botMsg && <div className="mt-3">{<Notice tone={botMsg.tone}>{botMsg.text}</Notice>}</div>}
@@ -142,10 +142,10 @@ export function ChannelsClient({ bots, chats }: { bots: BotRow[]; chats: ChatRow
       </Card>
 
       {/* Bind chat */}
-      <Card className="p-5">
+      <Card id="bind" className="scroll-mt-24 p-5">
         <div className="mb-4 flex items-center gap-2">
           <Radio className="size-5 text-primary" />
-          <h2 className="text-base font-semibold">绑定频道 / 群组</h2>
+          <h2 className="text-base font-semibold">绑定频道</h2>
         </div>
         {bots.length === 0 ? (
           <p className="text-sm text-muted-foreground">请先连接一个机器人。</p>
@@ -180,7 +180,7 @@ export function ChannelsClient({ bots, chats }: { bots: BotRow[]; chats: ChatRow
               </div>
               <Button type="submit" disabled={pending}>
                 <Plus className="size-4" />
-                {pending ? "读取中…" : "绑定"}
+                {pending ? "读取中…" : "绑定频道"}
               </Button>
             </form>
             {chatMsg && <div className="mt-3">{<Notice tone={chatMsg.tone}>{chatMsg.text}</Notice>}</div>}

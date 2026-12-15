@@ -1,21 +1,9 @@
 import type { ReactNode } from "react"
-import { Sidebar } from "@/components/dashboard/sidebar"
-import { Topbar } from "@/components/dashboard/topbar"
+import { AppFrame } from "@/components/dashboard/app-frame"
+import type { SetupStatus } from "@/lib/setup-status"
 
-export function DashboardShell({ children }: { children: ReactNode }) {
-  return (
-    <div className="flex h-screen overflow-hidden bg-background">
-      <div className="hidden lg:block">
-        <Sidebar />
-      </div>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar />
-        <main className="flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">{children}</div>
-        </main>
-      </div>
-    </div>
-  )
+export function DashboardShell({ setup, children }: { setup: SetupStatus; children: ReactNode }) {
+  return <AppFrame setup={setup}>{children}</AppFrame>
 }
 
 export function PageHeader({

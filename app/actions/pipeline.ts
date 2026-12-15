@@ -9,6 +9,7 @@ import { hasAtlasKey } from "@/lib/ai"
 import { get } from "@vercel/blob"
 import { planTopics, generateCaption, generatePostImages, type AgentContext } from "@/lib/generate"
 import { sendMessage, sendPhotoBytes, sendMediaGroupBytes } from "@/lib/telegram"
+import { shanghaiHour, shanghaiParts, shanghaiWallTime } from "@/lib/shanghai"
 
 /** Parse the stored newline-separated promo links into a clean list. */
 function parsePromoLinks(raw: string | null): string[] {
@@ -72,7 +73,7 @@ async function log(userId: string, kind: string, detail: string) {
 /**
  * Build future publish times, spreading `count` posts across upcoming days at
  * `postsPerDay` evenly-spaced slots inside the agent's active window. Times are
- * in server (UTC) hours, consistent with runAgentOnce's active-window check.
+ * in Asia/Shanghai hours, matching the active-window check below.
  */
 function planSchedule(
   count: number,
@@ -83,23 +84,19 @@ function planSchedule(
 ): Date[] {
   const perDay = Math.max(1, postsPerDay)
   const span = activeTo > activeFrom ? activeTo - activeFrom : 24 - activeFrom + activeTo
-  // Evenly spaced hours within the window (excluding the exact edges).
   const hours: number[] = []
   for (let i = 0; i < perDay; i++) {
     const frac = (i + 1) / (perDay + 1)
     hours.push((activeFrom + frac * span) % 24)
   }
+  const start = shanghaiParts(after)
   const out: Date[] = []
   let dayOffset = 0
   while (out.length < count && dayOffset < 120) {
-    const base = new Date(after)
-    base.setHours(0, 0, 0, 0)
-    base.setDate(base.getDate() + dayOffset)
+    const day = new Date(Date.UTC(start.year, start.month - 1, start.day + dayOffset))
     for (const h of hours) {
-      const slot = new Date(base)
-      const hh = Math.floor(h)
-      slot.setHours(hh, Math.round((h - hh) * 60), 0, 0)
-      if (slot.getTime() <= after.getTime()) continue // skip past/duplicate slots
+      const slot = shanghaiWallTime(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), h)
+      if (slot.getTime() <= after.getTime()) continue
       out.push(slot)
       if (out.length >= count) break
     }
@@ -307,8 +304,8 @@ export async function runAgentOnce(force = false) {
   if (!force && !agent.autopilot) return { ok: true as const, skipped: "自动驾驶已关闭" }
   if (!hasAtlasKey()) return { ok: false as const, error: "AI 未配置" }
 
-  // Respect active hours (server hour, best-effort).
-  const hour = new Date().getHours()
+  // Active hours are Beijing time, not the server clock.
+  const hour = shanghaiHour()
   const inWindow = agent.activeFrom <= agent.activeTo
     ? hour >= agent.activeFrom && hour < agent.activeTo
     : hour >= agent.activeFrom || hour < agent.activeTo

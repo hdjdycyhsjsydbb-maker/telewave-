@@ -2,9 +2,11 @@ import Link from "next/link"
 import { PageHeader } from "@/components/dashboard/shell"
 import { EntityAvatar, TypeBadge, BarChart } from "@/components/dashboard/widgets"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
+import { buttonVariants } from "@/components/ui/button"
 import { getOverview } from "@/app/actions/overview"
-import { Eye, ArrowUpRight, Radio, Send, Zap, Users, Plus } from "lucide-react"
+import { getSetup } from "@/app/actions/setup"
+import { Eye, ArrowUpRight, Radio, Send, Zap, Users, Check } from "lucide-react"
+import { cn } from "@/lib/utils"
 
 function formatCompact(n: number) {
   if (n >= 10000) return `${(n / 10000).toFixed(1)}w`
@@ -12,8 +14,33 @@ function formatCompact(n: number) {
   return `${n}`
 }
 
+const steps = [
+  {
+    key: "bot" as const,
+    title: "连接机器人",
+    detail: "在 Telegram 找 @BotFather 创建机器人，把 Token 贴到这里。",
+    href: "/channels",
+    action: "连接机器人",
+  },
+  {
+    key: "chat" as const,
+    title: "绑定频道",
+    detail: "把机器人加进频道并设为管理员，再填写 @用户名。",
+    href: "/channels#bind",
+    action: "绑定频道",
+  },
+  {
+    key: "post" as const,
+    title: "排第一条内容",
+    detail: "写一句话，定在明天早上 9 点发到已绑定的频道。",
+    href: "/calendar?when=tomorrow",
+    action: "排明天 9 点发",
+  },
+]
+
 export default async function OverviewPage() {
-  const data = await getOverview()
+  const [data, setup] = await Promise.all([getOverview(), getSetup()])
+  const done = { bot: setup.hasBot, chat: setup.hasChat, post: setup.hasPost }
 
   const stats = [
     { label: "频道 / 群组", value: `${data.stats.channelCount + data.stats.groupCount}`, hint: `${data.stats.channelCount} 频道 · ${data.stats.groupCount} 群组`, icon: Radio },
@@ -26,32 +53,52 @@ export default async function OverviewPage() {
     <>
       <PageHeader
         title="概览"
-        description="所有 Telegram 频道与群组的运营全景，一屏掌握。"
+        description={setup.ready ? "已连接的频道和即将发出的内容。" : "先完成下面三步，其他功能可以先不用。"}
+        actions={
+          <Link href={setup.nextHref} className={buttonVariants()}>
+            {setup.nextLabel}
+          </Link>
+        }
       />
 
-      {!data.hasChats ? (
-        <Card>
-          <CardContent className="flex flex-col items-center justify-center gap-4 py-16 text-center">
-            <span className="flex size-14 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
-              <Radio className="size-7" />
-            </span>
-            <div className="flex flex-col gap-1">
-              <h3 className="text-lg font-medium">还没有连接任何频道或群组</h3>
-              <p className="max-w-md text-pretty text-sm text-muted-foreground">
-                连接你的 Telegram 机器人并绑定频道 / 群组后，这里会显示真实的成员、发布与自动化数据。
-              </p>
-            </div>
-            <Link href="/channels">
-              <Button className="gap-1.5">
-                <Plus className="size-4" />
-                去连接机器人
-              </Button>
-            </Link>
-          </CardContent>
-        </Card>
+      {!setup.ready ? (
+        <ol className="flex flex-col gap-3">
+          {steps.map((step, index) => {
+            const complete = done[step.key]
+            const current = !complete && steps.slice(0, index).every((item) => done[item.key])
+            return (
+              <li key={step.key}>
+                <Card className={cn(current && "border-primary")}>
+                  <CardContent className="flex flex-col gap-4 py-5 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-start gap-3">
+                      <span
+                        className={cn(
+                          "flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold",
+                          complete ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground",
+                        )}
+                      >
+                        {complete ? <Check className="size-4" /> : index + 1}
+                      </span>
+                      <div>
+                        <h2 className="text-base font-medium">{step.title}</h2>
+                        <p className="mt-1 text-sm text-muted-foreground text-pretty">{step.detail}</p>
+                      </div>
+                    </div>
+                    {current ? (
+                      <Link href={step.href} className={buttonVariants()}>
+                        {step.action}
+                      </Link>
+                    ) : (
+                      <span className="text-sm text-muted-foreground">{complete ? "已完成" : "下一步再做"}</span>
+                    )}
+                  </CardContent>
+                </Card>
+              </li>
+            )
+          })}
+        </ol>
       ) : (
         <>
-          {/* Stat cards */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {stats.map((s) => (
               <Card key={s.label}>
@@ -70,17 +117,19 @@ export default async function OverviewPage() {
           </div>
 
           <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
-            {/* Activity chart */}
             <Card className="lg:col-span-2">
               <CardHeader>
                 <CardTitle>近 7 天自动化活动</CardTitle>
               </CardHeader>
               <CardContent>
-                <BarChart data={data.weekly} valueKey="views" formatValue={(v) => `${v}`} />
+                {data.stats.eventCount === 0 ? (
+                  <p className="py-10 text-center text-sm text-muted-foreground">还没有自动化记录。发出内容后这里才会出现。</p>
+                ) : (
+                  <BarChart data={data.weekly} valueKey="views" formatValue={(v) => `${v}`} />
+                )}
               </CardContent>
             </Card>
 
-            {/* Managed entities */}
             <Card>
               <CardHeader>
                 <CardTitle>我的频道 / 群组</CardTitle>
@@ -104,20 +153,22 @@ export default async function OverviewPage() {
           </div>
 
           <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
-            {/* Upcoming */}
             <Card>
               <CardHeader className="flex flex-row items-center justify-between">
                 <CardTitle>即将发布</CardTitle>
-                <Link href="/calendar">
-                  <Button variant="ghost" size="sm" className="gap-1 text-primary">
-                    查看排期
-                    <ArrowUpRight className="size-4" />
-                  </Button>
+                <Link href="/calendar" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+                  查看排期
+                  <ArrowUpRight className="size-4" />
                 </Link>
               </CardHeader>
               <CardContent className="flex flex-col gap-4">
                 {data.upcoming.length === 0 ? (
-                  <p className="py-6 text-center text-sm text-muted-foreground">暂无排期内容</p>
+                  <div className="flex flex-col items-center gap-3 py-6 text-center">
+                    <p className="text-sm text-muted-foreground">还没有排期</p>
+                    <Link href="/calendar?when=tomorrow" className={buttonVariants({ size: "sm" })}>
+                      排明天 9 点发
+                    </Link>
+                  </div>
                 ) : (
                   data.upcoming.map((p) => (
                     <div key={p.id} className="flex flex-col gap-2 border-b border-border pb-4 last:border-0 last:pb-0">
@@ -132,15 +183,12 @@ export default async function OverviewPage() {
               </CardContent>
             </Card>
 
-            {/* Recent performance */}
             <Card>
               <CardHeader className="flex flex-row items-center justify-between">
                 <CardTitle>近期发布</CardTitle>
-                <Link href="/analytics">
-                  <Button variant="ghost" size="sm" className="gap-1 text-primary">
-                    全部数据
-                    <ArrowUpRight className="size-4" />
-                  </Button>
+                <Link href="/analytics" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+                  全部数据
+                  <ArrowUpRight className="size-4" />
                 </Link>
               </CardHeader>
               <CardContent className="flex flex-col gap-4">
