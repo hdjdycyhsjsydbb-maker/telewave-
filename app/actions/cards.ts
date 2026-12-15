@@ -6,7 +6,8 @@ import { db, pool } from "@/lib/db"
 import { bots, cardPosts, channelPrefs, chats } from "@/lib/db/schema"
 import { OWNER_ID } from "@/lib/gate"
 import { deliverContent } from "@/lib/deliver-media"
-import { parseInviteLinks, rewriteCharacterCards, splitCardDrafts } from "@/lib/card-copy"
+import { rewriteCharacterCards, splitCardDrafts } from "@/lib/card-copy"
+import { parseCardButtons, serializeCardButtons } from "@/lib/card-format"
 
 let ready: Promise<void> | null = null
 
@@ -65,8 +66,9 @@ export async function queueCharacterCards(input: {
   const cards = splitCardDrafts(input.raw)
   if (cards.length === 0) return { ok: false as const, error: "先贴至少一张角色卡。多张之间用单独一行的 --- 隔开。" }
 
-  const links = parseInviteLinks(input.inviteLinks)
-  if (links.length === 0) return { ok: false as const, error: "邀请链接需要是 https://、t.me/ 或 @用户名，一行一个。" }
+  const buttons = parseCardButtons(input.inviteLinks)
+  if (buttons.length === 0) return { ok: false as const, error: "跳转按钮一行一个，写成「按钮文字 | https://链接」。" }
+  const storedLinks = serializeCardButtons(buttons)
 
   const start = new Date(input.startAt)
   if (Number.isNaN(start.getTime())) return { ok: false as const, error: "开始时间无效" }
@@ -81,15 +83,18 @@ export async function queueCharacterCards(input: {
 
   await db
     .insert(channelPrefs)
-    .values({ userId, inviteLinks: links.join("\n") })
+    .values({ userId, inviteLinks: storedLinks })
     .onConflictDoUpdate({
       target: channelPrefs.userId,
-      set: { inviteLinks: links.join("\n"), updatedAt: new Date() },
+      set: { inviteLinks: storedLinks, updatedAt: new Date() },
     })
 
   let rewritten
   try {
-    rewritten = await rewriteCharacterCards(cards, links)
+    rewritten = await rewriteCharacterCards(
+      cards,
+      cards.map((_, i) => new Date(start.getTime() + i * interval * 60 * 60 * 1000)),
+    )
   } catch (err) {
     const msg = err instanceof Error ? err.message : "改写失败"
     return { ok: false as const, error: msg }
@@ -109,7 +114,7 @@ export async function queueCharacterCards(input: {
       userId,
       name: item.name,
       rawText: cards[i],
-      inviteLinks: links.join("\n"),
+      inviteLinks: storedLinks,
       content: item.post,
       botId: chat.botId,
       chatId: chat.chatId,
@@ -160,9 +165,8 @@ export async function rewriteCardPost(id: number) {
   if (!row) return { ok: false as const, error: "找不到这条排期" }
   if (row.status === "sent" || row.status === "sending") return { ok: false as const, error: "这条已经在发或发过了" }
 
-  const links = parseInviteLinks(row.inviteLinks)
   try {
-    const [next] = await rewriteCharacterCards([row.rawText], links)
+    const [next] = await rewriteCharacterCards([row.rawText], [row.scheduledAt])
     if (!next?.post) return { ok: false as const, error: "这张卡不适合发布，或改写失败" }
     await db
       .update(cardPosts)
@@ -189,8 +193,7 @@ async function deliverCard(row: typeof cardPosts.$inferSelect) {
 
   let content = row.content
   if (!content) {
-    const links = parseInviteLinks(row.inviteLinks)
-    const [next] = await rewriteCharacterCards([row.rawText], links)
+    const [next] = await rewriteCharacterCards([row.rawText], [row.scheduledAt])
     if (!next?.post) {
       await db.update(cardPosts).set({ status: "failed", error: "发布前改写失败" }).where(eq(cardPosts.id, row.id))
       return { ok: false as const, error: "发布前改写失败" }
@@ -199,7 +202,7 @@ async function deliverCard(row: typeof cardPosts.$inferSelect) {
     await db.update(cardPosts).set({ content, name: next.name }).where(eq(cardPosts.id, row.id))
   }
 
-  const res = await deliverContent(bot.token, row.chatId, content, null)
+  const res = await deliverContent(bot.token, row.chatId, content, null, null, parseCardButtons(row.inviteLinks))
   if (!res.ok) {
     await db.update(cardPosts).set({ status: "failed", error: res.error }).where(eq(cardPosts.id, row.id))
     return { ok: false as const, error: res.error }

@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { deleteCardPost, publishCardNow, queueCharacterCards, rewriteCardPost, updateCardPost } from "@/app/actions/cards"
+import { parseCardButtons } from "@/lib/card-format"
 
 type ChatOption = {
   id: number
@@ -23,6 +24,7 @@ type CardPost = {
   name: string | null
   rawText: string
   content: string | null
+  inviteLinks: string
   chatTitle: string | null
   scheduledAt: string
   status: string
@@ -51,6 +53,29 @@ function formatWhen(iso: string) {
     hour: "2-digit",
     minute: "2-digit",
   })
+}
+
+function CardButtons({ raw }: { raw: string }) {
+  const buttons = parseCardButtons(raw)
+  if (buttons.length === 0) return null
+  return (
+    <div
+      className="grid gap-2"
+      style={{ gridTemplateColumns: `repeat(${Math.min(buttons.length, 3)}, minmax(0, 1fr))` }}
+    >
+      {buttons.map((button) => (
+        <a
+          key={`${button.text}-${button.url}`}
+          href={button.url}
+          target="_blank"
+          rel="noreferrer"
+          className="truncate rounded-md bg-secondary px-3 py-2 text-center text-sm text-secondary-foreground"
+        >
+          {button.text}
+        </a>
+      ))}
+    </div>
+  )
 }
 
 const STATUS: Record<string, string> = {
@@ -162,15 +187,19 @@ export function CardsClient({
 
           <div className="flex flex-col gap-2">
             <label className="text-sm font-medium text-foreground" htmlFor="card-links">
-              邀请链接
+              跳转按钮
             </label>
             <Textarea
               id="card-links"
               value={links}
               onChange={(e) => setLinks(e.target.value)}
-              placeholder={"一行一个\nhttps://t.me/your_bot?start=card"}
-              className="min-h-24"
+              placeholder={"一行一个，按钮文字和链接用 | 隔开\n启动酒馆 AI | https://example.com/tavern\n打开卡片 | https://example.com/card\n举报 | https://t.me/your_channel"}
+              className="min-h-28"
             />
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              链接不会写进正文。发出去后是帖子下面一排可点的按钮，点一下就跳转。
+            </p>
+            <CardButtons raw={links} />
           </div>
 
           <div className="flex flex-col gap-2">
@@ -248,9 +277,10 @@ export function CardsClient({
                     value={value}
                     disabled={locked}
                     onChange={(e) => setDrafts((prev) => ({ ...prev, [post.id]: e.target.value }))}
-                    className="min-h-48"
+                    className="min-h-48 whitespace-pre-wrap font-sans leading-relaxed"
                     aria-label={`${post.name || "角色卡"}的发布文案`}
                   />
+                  <CardButtons raw={post.inviteLinks} />
                   {post.error ? <p className="text-sm text-destructive">{post.error}</p> : null}
                   <details className="text-sm text-muted-foreground">
                     <summary className="cursor-pointer">查看原文</summary>

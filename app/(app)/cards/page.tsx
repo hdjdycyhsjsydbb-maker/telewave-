@@ -10,7 +10,7 @@ export default async function CardsPage() {
     <>
       <PageHeader
         title="角色卡排期"
-        description="先把角色卡原文和邀请链接放进来。发出去之前会改成频道列表里能停住滑动的帖子，并按北京时间排队。"
+        description="贴入角色卡和跳转按钮。正文按固定版式排好，链接变成帖子下面一排可点的按钮。"
       />
       <CardsClient
         inviteLinks={inviteLinks}
@@ -26,6 +26,7 @@ export default async function CardsPage() {
           name: row.name,
           rawText: row.rawText,
           content: row.content,
+          inviteLinks: row.inviteLinks,
           chatTitle: row.chatTitle,
           scheduledAt: row.scheduledAt.toISOString(),
           status: row.status,
