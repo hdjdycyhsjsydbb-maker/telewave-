@@ -6,8 +6,8 @@ import { db, pool } from "@/lib/db"
 import { bots, cardPosts, channelPrefs, chats } from "@/lib/db/schema"
 import { OWNER_ID } from "@/lib/gate"
 import { deliverContent } from "@/lib/deliver-media"
-import { rewriteCharacterCards, splitCardDrafts } from "@/lib/card-copy"
-import { parseCardButtons, serializeCardButtons } from "@/lib/card-format"
+import { optimizePastedCards, type RewrittenCard } from "@/lib/card-copy"
+import { parseCardButtons } from "@/lib/card-format"
 
 let ready: Promise<void> | null = null
 
@@ -53,9 +53,21 @@ export async function getCardQueue() {
   return { rows, inviteLinks: prefs[0]?.inviteLinks ?? "" }
 }
 
-export async function queueCharacterCards(input: {
-  raw: string
-  inviteLinks: string
+export async function previewCharacterCards(raw: string) {
+  const source = raw.trim()
+  if (!source) return { ok: false as const, error: "先贴至少一张角色卡。" }
+  try {
+    const cards = await optimizePastedCards(source)
+    if (cards.length === 0) return { ok: false as const, error: "没有整理出可发布的角色卡。请确认原文里有名称、详情和打开链接。" }
+    return { ok: true as const, cards }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "优化失败"
+    return { ok: false as const, error: msg }
+  }
+}
+
+export async function queuePreparedCards(input: {
+  cards: RewrittenCard[]
   botId: number
   chatId: number
   startAt: string
@@ -63,12 +75,8 @@ export async function queueCharacterCards(input: {
 }) {
   await ensureTables()
   const userId = getUserId()
-  const cards = splitCardDrafts(input.raw)
-  if (cards.length === 0) return { ok: false as const, error: "先贴至少一张角色卡。多张之间用单独一行的 --- 隔开。" }
-
-  const buttons = parseCardButtons(input.inviteLinks)
-  if (buttons.length === 0) return { ok: false as const, error: "跳转按钮一行一个，写成「按钮文字 | https://链接」。" }
-  const storedLinks = serializeCardButtons(buttons)
+  const cards = input.cards.filter((card) => card.post.trim())
+  if (cards.length === 0) return { ok: false as const, error: "先优化出预览，再加入排期。" }
 
   const start = new Date(input.startAt)
   if (Number.isNaN(start.getTime())) return { ok: false as const, error: "开始时间无效" }
@@ -81,40 +89,12 @@ export async function queueCharacterCards(input: {
     .limit(1)
   if (!chat) return { ok: false as const, error: "找不到这个频道，请先到「频道与群组」绑定。" }
 
-  await db
-    .insert(channelPrefs)
-    .values({ userId, inviteLinks: storedLinks })
-    .onConflictDoUpdate({
-      target: channelPrefs.userId,
-      set: { inviteLinks: storedLinks, updatedAt: new Date() },
-    })
-
-  let rewritten
-  try {
-    rewritten = await rewriteCharacterCards(
-      cards,
-      cards.map((_, i) => new Date(start.getTime() + i * interval * 60 * 60 * 1000)),
-    )
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "改写失败"
-    return { ok: false as const, error: msg }
-  }
-
-  const failed = rewritten.filter((item) => !item.post).length
-  const ready = rewritten
-    .map((item, i) => ({ item, i }))
-    .filter(({ item }) => item.post)
-
-  if (ready.length === 0) {
-    return { ok: false as const, error: "这批内容不适合直接发到频道，或 AI 没有改写成功。请换一版原文再试。" }
-  }
-
   await db.insert(cardPosts).values(
-    ready.map(({ item, i }) => ({
+    cards.map((item, i) => ({
       userId,
       name: item.name,
-      rawText: cards[i],
-      inviteLinks: storedLinks,
+      rawText: item.rawText,
+      inviteLinks: item.inviteLinks,
       content: item.post,
       botId: chat.botId,
       chatId: chat.chatId,
@@ -126,11 +106,7 @@ export async function queueCharacterCards(input: {
 
   revalidatePath("/cards")
   revalidatePath("/calendar")
-  return {
-    ok: true as const,
-    queued: ready.length,
-    skipped: failed,
-  }
+  return { ok: true as const, queued: cards.length }
 }
 
 export async function updateCardPost(id: number, content: string) {
@@ -166,11 +142,11 @@ export async function rewriteCardPost(id: number) {
   if (row.status === "sent" || row.status === "sending") return { ok: false as const, error: "这条已经在发或发过了" }
 
   try {
-    const [next] = await rewriteCharacterCards([row.rawText], [row.scheduledAt])
+    const [next] = await optimizePastedCards(row.rawText)
     if (!next?.post) return { ok: false as const, error: "这张卡不适合发布，或改写失败" }
     await db
       .update(cardPosts)
-      .set({ name: next.name, content: next.post, status: "ready", error: null })
+      .set({ name: next.name, content: next.post, inviteLinks: next.inviteLinks, status: "ready", error: null })
       .where(eq(cardPosts.id, id))
     revalidatePath("/cards")
     return { ok: true as const, content: next.post, name: next.name }
@@ -193,13 +169,17 @@ async function deliverCard(row: typeof cardPosts.$inferSelect) {
 
   let content = row.content
   if (!content) {
-    const [next] = await rewriteCharacterCards([row.rawText], [row.scheduledAt])
+    const [next] = await optimizePastedCards(row.rawText)
     if (!next?.post) {
       await db.update(cardPosts).set({ status: "failed", error: "发布前改写失败" }).where(eq(cardPosts.id, row.id))
       return { ok: false as const, error: "发布前改写失败" }
     }
     content = next.post
-    await db.update(cardPosts).set({ content, name: next.name }).where(eq(cardPosts.id, row.id))
+    await db
+      .update(cardPosts)
+      .set({ content, name: next.name, inviteLinks: next.inviteLinks })
+      .where(eq(cardPosts.id, row.id))
+    row.inviteLinks = next.inviteLinks
   }
 
   const res = await deliverContent(bot.token, row.chatId, content, null, null, parseCardButtons(row.inviteLinks))

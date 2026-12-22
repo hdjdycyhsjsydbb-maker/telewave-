@@ -1,12 +1,15 @@
 export type CardButton = { text: string; url: string }
 
-const DEFAULT_LABELS = ["启动酒馆 AI", "打开卡片", "举报"]
+export const TAVERN_URL = "https://afengyue.com/5TkPU"
+
+const DEFAULT_LABELS = ["打开卡片", "启动酒馆"]
 
 function normalizeLink(raw: string) {
   const value = raw.trim()
   if (!value) return ""
   if (/^https?:\/\//i.test(value)) return value
   if (/^t\.me\//i.test(value)) return `https://${value}`
+  if (/^[a-z0-9.-]+\.[a-z]{2,}(\/|$)/i.test(value)) return `https://${value}`
   if (value.startsWith("@") && value.length > 1) return `https://t.me/${value.slice(1)}`
   return ""
 }
@@ -32,44 +35,47 @@ export function serializeCardButtons(buttons: CardButton[]) {
   return buttons.map((button) => `${button.text} | ${button.url}`).join("\n")
 }
 
-export function formatBorn(date: Date) {
-  const parts = new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(date)
-  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? ""
-  return `${get("year")}年${get("month")}月${get("day")}日 ${get("hour")}:${get("minute")}`
-}
-
 function oneLine(value: string) {
   return value.replace(/^#+/, "").replace(/\s+/g, " ").trim()
 }
 
-export function formatCardPost(input: {
-  title: string
-  author: string
-  note: string
-  tags: string[]
-  bornAt: Date
-}) {
-  const title = oneLine(input.title)
-  const author = oneLine(input.author)
-  const note = input.note.replace(/\r/g, "").trim()
-  const tags = input.tags.map((tag) => oneLine(tag)).filter(Boolean)
-  const tagLine = tags.map((tag) => `#${tag}`).join(" ")
+function alignParams(params: { label: string; value: string }[]) {
+  const rows = params
+    .map((param) => ({ label: oneLine(param.label), value: oneLine(param.value) }))
+    .filter((param) => param.label && param.value)
+  const width = Math.max(4, ...rows.map((param) => Array.from(param.label).length))
+  return rows
+    .map((param) => {
+      const pad = "　".repeat(Math.max(0, width - Array.from(param.label).length))
+      return `${param.label}${pad}　${param.value}`
+    })
+    .join("\n")
+}
 
-  return [
-    `#${title}`,
-    `#${author}`,
-    "",
-    `作者注: ${note}`,
-    "",
-    tagLine,
-    `诞生于: ${formatBorn(input.bornAt)}`,
-  ].join("\n")
+export function cardJumpButtons(cardUrl: string): CardButton[] {
+  const open = normalizeLink(cardUrl)
+  const buttons: CardButton[] = []
+  if (open && open !== TAVERN_URL) buttons.push({ text: "打开卡片", url: open })
+  buttons.push({ text: "启动酒馆", url: TAVERN_URL })
+  return buttons
+}
+
+export function formatCardPost(input: {
+  name: string
+  heat: string
+  detail: string
+  params: { label: string; value: string }[]
+  tags: string[]
+}) {
+  const name = oneLine(input.name)
+  const heat = oneLine(input.heat).replace(/热度$/, "").trim()
+  const detail = input.detail.replace(/\r/g, "").trim()
+  const params = alignParams(input.params)
+  const tags = input.tags.map((tag) => oneLine(tag).replace(/^#/, "")).filter(Boolean)
+  const blocks = [`#${name}`]
+  if (heat) blocks.push("", "热度", heat)
+  if (detail) blocks.push("", "详情", detail)
+  if (params) blocks.push("", "参数", params)
+  if (tags.length > 0) blocks.push("", tags.map((tag) => `#${tag}`).join(" "))
+  return blocks.join("\n")
 }

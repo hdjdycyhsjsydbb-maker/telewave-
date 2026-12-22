@@ -8,8 +8,8 @@ import { Textarea } from "@/components/ui/textarea"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { deleteCardPost, publishCardNow, queueCharacterCards, rewriteCardPost, updateCardPost } from "@/app/actions/cards"
-import { parseCardButtons } from "@/lib/card-format"
+import { deleteCardPost, previewCharacterCards, publishCardNow, queuePreparedCards, rewriteCardPost, updateCardPost } from "@/app/actions/cards"
+import { parseCardButtons, TAVERN_URL } from "@/lib/card-format"
 
 type ChatOption = {
   id: number
@@ -86,17 +86,15 @@ const STATUS: Record<string, string> = {
 }
 
 export function CardsClient({
-  inviteLinks,
   chats,
   posts,
 }: {
-  inviteLinks: string
   chats: ChatOption[]
   posts: CardPost[]
 }) {
   const router = useRouter()
   const [raw, setRaw] = useState("")
-  const [links, setLinks] = useState(inviteLinks)
+  const [previews, setPreviews] = useState<{ name: string; post: string; inviteLinks: string; rawText: string }[]>([])
   const [target, setTarget] = useState(chats[0] ? `${chats[0].botId}:${chats[0].chatId}` : "")
   const [startAt, setStartAt] = useState(nextSlotValue)
   const [interval, setIntervalHours] = useState(6)
@@ -105,7 +103,21 @@ export function CardsClient({
   const [notice, setNotice] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<number, string>>({})
 
-  const count = useMemo(() => raw.split(/\n\s*---\s*\n/).map((part) => part.trim()).filter(Boolean).length, [raw])
+  const count = useMemo(() => (raw.trim() ? raw.split(/\n\s*---\s*\n/).filter((part) => part.trim()).length : 0), [raw])
+
+  async function handlePreview() {
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    const res = await previewCharacterCards(raw)
+    setBusy(false)
+    if (!res.ok) {
+      setError(res.error)
+      return
+    }
+    setPreviews(res.cards)
+    setNotice(`已优化 ${res.cards.length} 张。看完预览，再点加入排期。`)
+  }
 
   async function handleQueue() {
     const [botId, chatId] = target.split(":").map(Number)
@@ -113,12 +125,15 @@ export function CardsClient({
       setError("先选择要发到的频道")
       return
     }
+    if (previews.length === 0) {
+      setError("先优化预览，确认文案后再加入排期。")
+      return
+    }
     setBusy(true)
     setError(null)
     setNotice(null)
-    const res = await queueCharacterCards({
-      raw,
-      inviteLinks: links,
+    const res = await queuePreparedCards({
+      cards: previews,
       botId,
       chatId,
       startAt: new Date(startAt).toISOString(),
@@ -130,11 +145,8 @@ export function CardsClient({
       return
     }
     setRaw("")
-    setNotice(
-      res.skipped
-        ? `已排入 ${res.queued} 条，${res.skipped} 条不适合发布，已跳过。`
-        : `已排入 ${res.queued} 条。发出前可以改文案。`,
-    )
+    setPreviews([])
+    setNotice(`已排入 ${res.queued} 条。发出前还可以改文案。`)
     router.refresh()
   }
 
@@ -154,7 +166,7 @@ export function CardsClient({
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <p className="text-sm leading-relaxed text-muted-foreground text-pretty">
-            多张角色卡用单独一行的 --- 隔开。不用自己写频道文案。系统会抽出名字、关系和一句台词，把邀请链接放在最后单独一行。一天发 2 到 4 条就够，太密会被当成广告号。
+            把网页上复制的角色卡贴进来，多张可以连着贴。先点优化预览，确认名称、热度、详情、参数和标签，再加入排期。打开卡片用每张卡自己的链接。启动酒馆固定为 {TAVERN_URL}。
           </p>
 
           {chats.length === 0 ? (
@@ -186,31 +198,17 @@ export function CardsClient({
           )}
 
           <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium text-foreground" htmlFor="card-links">
-              跳转按钮
-            </label>
-            <Textarea
-              id="card-links"
-              value={links}
-              onChange={(e) => setLinks(e.target.value)}
-              placeholder={"一行一个，按钮文字和链接用 | 隔开\n启动酒馆 AI | https://example.com/tavern\n打开卡片 | https://example.com/card\n举报 | https://t.me/your_channel"}
-              className="min-h-28"
-            />
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              链接不会写进正文。发出去后是帖子下面一排可点的按钮，点一下就跳转。
-            </p>
-            <CardButtons raw={links} />
-          </div>
-
-          <div className="flex flex-col gap-2">
             <label className="text-sm font-medium text-foreground" htmlFor="card-raw">
               角色卡原文{count > 0 ? ` · ${count} 张` : ""}
             </label>
             <Textarea
               id="card-raw"
               value={raw}
-              onChange={(e) => setRaw(e.target.value)}
-              placeholder={"贴第一张角色卡的名字、人设、场景、台词\n\n---\n\n再贴下一张"}
+              placeholder={"角色卡名称\n123.4 万 热度\n\n详情\n\n平均消耗 1,200\n标签\nhttps://打开这张卡的链接"}
+              onChange={(e) => {
+                setRaw(e.target.value)
+                setPreviews([])
+              }}
               className="min-h-56"
             />
           </div>
@@ -246,9 +244,32 @@ export function CardsClient({
           {error ? <p className="text-sm text-destructive">{error}</p> : null}
           {notice ? <p className="text-sm text-foreground">{notice}</p> : null}
 
-          <Button type="button" disabled={busy || chats.length === 0} onClick={handleQueue}>
-            {busy ? "正在改写成频道帖…" : "优化并加入排期"}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" disabled={busy || !raw.trim()} onClick={handlePreview}>
+              {busy ? "正在优化…" : "优化预览"}
+            </Button>
+            <Button type="button" variant="secondary" disabled={busy || chats.length === 0 || previews.length === 0} onClick={handleQueue}>
+              加入排期
+            </Button>
+          </div>
+          {previews.length > 0 ? (
+            <div className="flex flex-col gap-3">
+              {previews.map((preview, index) => (
+                <div key={`${preview.name}-${index}`} className="flex flex-col gap-2 rounded-md border border-border p-3">
+                  <p className="text-sm font-medium text-foreground">{preview.name}</p>
+                  <Textarea
+                    value={preview.post}
+                    onChange={(e) =>
+                      setPreviews((current) => current.map((item, i) => (i === index ? { ...item, post: e.target.value } : item)))
+                    }
+                    className="min-h-40 whitespace-pre-wrap font-sans leading-relaxed"
+                    aria-label={`${preview.name}的预览`}
+                  />
+                  <CardButtons raw={preview.inviteLinks} />
+                </div>
+              ))}
+            </div>
+          ) : null}
         </CardContent>
       </Card>
 

@@ -4,16 +4,15 @@ import { getCardQueue } from "@/app/actions/cards"
 import { getChatsForUser } from "@/app/actions/bots"
 
 export default async function CardsPage() {
-  const [{ rows, inviteLinks }, chats] = await Promise.all([getCardQueue(), getChatsForUser()])
+  const [{ rows }, chats] = await Promise.all([getCardQueue(), getChatsForUser()])
 
   return (
     <>
       <PageHeader
         title="角色卡排期"
-        description="贴入角色卡和跳转按钮。正文按固定版式排好，链接变成帖子下面一排可点的按钮。"
+        description="贴入复制的角色卡，先看优化预览，确认后再加入排期。打开卡片用每张卡自己的链接，启动酒馆用固定链接。"
       />
       <CardsClient
-        inviteLinks={inviteLinks}
         chats={chats.map((chat) => ({
           id: chat.id,
           botId: chat.botId,
