@@ -24,7 +24,7 @@ export const uncensored = createOpenAICompatible({
   apiKey: process.env.UNCENSOREDLLM_API_KEY ?? "",
 })
 
-export const CARD_MODEL = "glm-5.3-uncensored"
+export const CARD_MODEL = "gpt-6.1-sol-uncensored"
 
 export function hasUncensoredKey() {
   return Boolean(process.env.UNCENSOREDLLM_API_KEY)
