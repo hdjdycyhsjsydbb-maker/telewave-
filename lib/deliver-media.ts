@@ -1,6 +1,6 @@
 import "server-only"
 import { get } from "@vercel/blob"
-import { sendMessage, sendPhotoBytes, sendMediaGroupBytes, type TelegramResult } from "@/lib/telegram"
+import { sendMessage, sendPhotoBytes, sendVideoBytes, sendMediaGroupBytes, type TelegramResult } from "@/lib/telegram"
 import type { CardButton } from "@/lib/card-format"
 
 /** Parse a stored imageUrls JSON string into a clean pathname array. */
@@ -66,4 +66,30 @@ export async function deliverContent(
     return { ok: false, error: "配图读取失败" }
   }
   return sendMessage(token, chatId, content, buttonMarkup(buttons))
+}
+
+export async function deliverCardPost(
+  token: string,
+  chatId: string | number,
+  content: string,
+  mediaPath: string | null,
+  mediaKind: string | null,
+  buttons?: CardButton[],
+): Promise<TelegramResult<{ message_id: number }>> {
+  if (!mediaPath || !mediaPath.startsWith("cards/")) {
+    return sendMessage(token, chatId, content, buttonMarkup(buttons))
+  }
+  const blob = await get(mediaPath, { access: "private" })
+  if (!blob) return { ok: false, error: "配图读取失败" }
+  const bytes = new Uint8Array(await new Response(blob.stream).arrayBuffer())
+  const filename = mediaPath.split("/").pop() || (mediaKind === "video" ? "clip.mp4" : "cover.png")
+  const markup = buttonMarkup(buttons)?.reply_markup
+  const caption = content.length <= 1024 ? content : undefined
+  const sent =
+    mediaKind === "video"
+      ? await sendVideoBytes(token, chatId, bytes, filename, caption, caption ? markup : undefined)
+      : await sendPhotoBytes(token, chatId, bytes, filename, caption, caption ? markup : undefined)
+  if (!sent.ok || caption) return sent
+  const follow = await sendMessage(token, chatId, content, buttonMarkup(buttons))
+  return follow.ok ? sent : follow
 }

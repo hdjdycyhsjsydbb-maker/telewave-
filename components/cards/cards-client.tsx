@@ -8,7 +8,8 @@ import { Textarea } from "@/components/ui/textarea"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { deleteCardPost, previewCharacterCards, publishCardNow, queuePreparedCards, rewriteCardPost, updateCardPost } from "@/app/actions/cards"
+import { deleteCardPost, previewCharacterCards, publishCardNow, queuePreparedCards, rewriteCardPost, setCardMedia, updateCardPost } from "@/app/actions/cards"
+import { CardMediaControl } from "@/components/cards/card-media"
 import { parseCardButtons, splitCardsByClosingLink, TAVERN_URL } from "@/lib/card-format"
 
 type ChatOption = {
@@ -25,6 +26,8 @@ type CardPost = {
   rawText: string
   content: string | null
   inviteLinks: string
+  mediaPath: string | null
+  mediaKind: string | null
   chatTitle: string | null
   scheduledAt: string
   status: string
@@ -94,7 +97,7 @@ export function CardsClient({
 }) {
   const router = useRouter()
   const [raw, setRaw] = useState("")
-  const [previews, setPreviews] = useState<{ name: string; post: string; inviteLinks: string; rawText: string }[]>([])
+  const [previews, setPreviews] = useState<{ name: string; post: string; inviteLinks: string; rawText: string; mediaPath?: string | null; mediaKind?: string | null }[]>([])
   const [target, setTarget] = useState(chats[0] ? `${chats[0].botId}:${chats[0].chatId}` : "")
   const [startAt, setStartAt] = useState(nextSlotValue)
   const [interval, setIntervalHours] = useState(6)
@@ -266,6 +269,18 @@ export function CardsClient({
                     aria-label={`${preview.name}的预览`}
                   />
                   <CardButtons raw={preview.inviteLinks} />
+                  <CardMediaControl
+                    post={preview.post}
+                    disabled={busy}
+                    value={preview.mediaPath ? { path: preview.mediaPath, kind: preview.mediaKind === "video" ? "video" : "image" } : null}
+                    onChange={(media) =>
+                      setPreviews((current) =>
+                        current.map((item, i) =>
+                          i === index ? { ...item, mediaPath: media?.path ?? null, mediaKind: media?.kind ?? null } : item,
+                        ),
+                      )
+                    }
+                  />
                 </div>
               ))}
             </div>
@@ -302,6 +317,16 @@ export function CardsClient({
                     aria-label={`${post.name || "角色卡"}的发布文案`}
                   />
                   <CardButtons raw={post.inviteLinks} />
+                  <CardMediaControl
+                    post={value}
+                    disabled={locked}
+                    value={post.mediaPath ? { path: post.mediaPath, kind: post.mediaKind === "video" ? "video" : "image" } : null}
+                    onChange={async (media) => {
+                      const res = await setCardMedia(post.id, media?.path ?? null, media?.kind ?? null)
+                      if (!res.ok) return
+                      router.refresh()
+                    }}
+                  />
                   {post.error ? <p className="text-sm text-destructive">{post.error}</p> : null}
                   <details className="text-sm text-muted-foreground">
                     <summary className="cursor-pointer">查看原文</summary>

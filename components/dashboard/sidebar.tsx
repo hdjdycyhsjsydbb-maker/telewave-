@@ -4,14 +4,12 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import {
   LayoutDashboard,
-  Sparkles,
   CalendarClock,
   Layers,
   IdCard,
   Radio,
   BotMessageSquare,
   ChartColumn,
-  FolderKanban,
   Send,
   LogOut,
   PanelLeftClose,
@@ -26,7 +24,6 @@ const navGroups = [
     label: "AI 员工",
     items: [
       { href: "/agent", label: "AI 员工", icon: BotMessageSquare },
-      { href: "/workspace", label: "工作区", icon: FolderKanban },
     ],
   },
   {
@@ -34,7 +31,6 @@ const navGroups = [
     items: [
       { href: "/", label: "概览", icon: LayoutDashboard },
       { href: "/cards", label: "角色卡排期", icon: IdCard },
-      { href: "/studio", label: "AI 内容工作室", icon: Sparkles },
       { href: "/calendar", label: "排期日历", icon: CalendarClock },
       { href: "/pool", label: "常青内容池", icon: Layers },
     ],

@@ -295,6 +295,8 @@ export const cardPosts = pgTable('card_posts', {
   rawText: text('rawText').notNull(),
   inviteLinks: text('inviteLinks').notNull(),
   content: text('content'),
+  mediaPath: text('mediaPath'),
+  mediaKind: text('mediaKind'),
   botId: integer('botId').notNull(),
   chatId: bigint('chatId', { mode: 'number' }).notNull(),
   chatTitle: text('chatTitle'),

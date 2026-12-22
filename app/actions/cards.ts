@@ -5,7 +5,8 @@ import { revalidatePath } from "next/cache"
 import { db, pool } from "@/lib/db"
 import { bots, cardPosts, channelPrefs, chats } from "@/lib/db/schema"
 import { OWNER_ID } from "@/lib/gate"
-import { deliverContent } from "@/lib/deliver-media"
+import { deliverCardPost } from "@/lib/deliver-media"
+import { cardMediaPath, generateCardCover } from "@/lib/card-media"
 import { optimizePastedCards, type RewrittenCard } from "@/lib/card-copy"
 import { parseCardButtons } from "@/lib/card-format"
 
@@ -30,6 +31,8 @@ function ensureTables() {
       "sentAt" timestamp,
       "createdAt" timestamp NOT NULL DEFAULT now()
     );
+    ALTER TABLE card_posts ADD COLUMN IF NOT EXISTS "mediaPath" text;
+    ALTER TABLE card_posts ADD COLUMN IF NOT EXISTS "mediaKind" text;
     CREATE TABLE IF NOT EXISTS channel_prefs (
       "userId" text PRIMARY KEY,
       "inviteLinks" text,
@@ -74,7 +77,7 @@ export async function previewCharacterCards(raw: string) {
 }
 
 export async function queuePreparedCards(input: {
-  cards: RewrittenCard[]
+  cards: (RewrittenCard & { mediaPath?: string | null; mediaKind?: string | null })[]
   botId: number
   chatId: number
   startAt: string
@@ -103,6 +106,8 @@ export async function queuePreparedCards(input: {
       rawText: item.rawText,
       inviteLinks: item.inviteLinks,
       content: item.post,
+      mediaPath: item.mediaPath && cardMediaPath(item.mediaPath) ? item.mediaPath : null,
+      mediaKind: item.mediaKind === "video" ? "video" : item.mediaPath ? "image" : null,
       botId: chat.botId,
       chatId: chat.chatId,
       chatTitle: chat.title,
@@ -114,6 +119,28 @@ export async function queuePreparedCards(input: {
   revalidatePath("/cards")
   revalidatePath("/calendar")
   return { ok: true as const, queued: cards.length }
+}
+
+export async function generateCardImage(post: string) {
+  try {
+    const media = await generateCardCover(post)
+    return { ok: true as const, ...media }
+  } catch (err) {
+    return { ok: false as const, error: err instanceof Error ? err.message : "生成图片失败" }
+  }
+}
+
+export async function setCardMedia(id: number, path: string | null, kind: string | null) {
+  await ensureTables()
+  const userId = getUserId()
+  const mediaPath = path && cardMediaPath(path) ? path : null
+  const mediaKind = mediaPath ? (kind === "video" ? "video" : "image") : null
+  await db
+    .update(cardPosts)
+    .set({ mediaPath, mediaKind })
+    .where(and(eq(cardPosts.id, id), eq(cardPosts.userId, userId), eq(cardPosts.status, "ready")))
+  revalidatePath("/cards")
+  return { ok: true as const, mediaPath, mediaKind }
 }
 
 export async function updateCardPost(id: number, content: string) {
@@ -188,7 +215,7 @@ async function deliverCard(row: typeof cardPosts.$inferSelect) {
     row.inviteLinks = next.inviteLinks
   }
 
-  const res = await deliverContent(bot.token, row.chatId, content, null, null, parseCardButtons(row.inviteLinks))
+  const res = await deliverCardPost(bot.token, row.chatId, content, row.mediaPath, row.mediaKind, parseCardButtons(row.inviteLinks))
   if (!res.ok) {
     await db.update(cardPosts).set({ status: "failed", error: res.error }).where(eq(cardPosts.id, row.id))
     return { ok: false as const, error: res.error }

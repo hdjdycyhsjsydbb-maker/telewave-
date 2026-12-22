@@ -26,11 +26,13 @@ export async function sendPhotoBytes(
   bytes: Uint8Array,
   filename: string,
   caption?: string,
+  replyMarkup?: { inline_keyboard: { text: string; url: string }[][] },
 ): Promise<TelegramResult<{ message_id: number }>> {
   try {
     const form = new FormData()
     form.append("chat_id", String(chatId))
-    if (caption) form.append("caption", caption)
+    if (caption) form.append("caption", caption.slice(0, 1024))
+    if (replyMarkup) form.append("reply_markup", JSON.stringify(replyMarkup))
     form.append("photo", new Blob([bytes as BlobPart]), filename)
     const res = await fetch(`${API_BASE}/bot${token}/sendPhoto`, {
       method: "POST",
@@ -39,6 +41,33 @@ export async function sendPhotoBytes(
     })
     const data = (await res.json()) as { ok: boolean; result?: { message_id: number }; description?: string }
     if (!data.ok) return { ok: false, error: data.description || "Telegram 发送图片失败" }
+    return { ok: true, result: data.result as { message_id: number } }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "网络错误" }
+  }
+}
+
+export async function sendVideoBytes(
+  token: string,
+  chatId: string | number,
+  bytes: Uint8Array,
+  filename: string,
+  caption?: string,
+  replyMarkup?: { inline_keyboard: { text: string; url: string }[][] },
+): Promise<TelegramResult<{ message_id: number }>> {
+  try {
+    const form = new FormData()
+    form.append("chat_id", String(chatId))
+    if (caption) form.append("caption", caption.slice(0, 1024))
+    if (replyMarkup) form.append("reply_markup", JSON.stringify(replyMarkup))
+    form.append("video", new Blob([bytes as BlobPart]), filename)
+    const res = await fetch(`${API_BASE}/bot${token}/sendVideo`, {
+      method: "POST",
+      body: form,
+      cache: "no-store",
+    })
+    const data = (await res.json()) as { ok: boolean; result?: { message_id: number }; description?: string }
+    if (!data.ok) return { ok: false, error: data.description || "Telegram 发送视频失败" }
     return { ok: true, result: data.result as { message_id: number } }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "网络错误" }
