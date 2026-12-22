@@ -10,7 +10,7 @@ export default async function CardsPage() {
     <>
       <PageHeader
         title="角色卡排期"
-        description="贴入复制的角色卡，先看优化预览，确认后再加入排期。打开卡片用每张卡自己的链接，启动酒馆用固定链接。"
+        description="一次贴很多张。每张卡以打开链接结束。确认预览后排期，启动按钮是启动风月AI。"
       />
       <CardsClient
         chats={chats.map((chat) => ({

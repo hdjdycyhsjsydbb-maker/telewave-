@@ -2,7 +2,7 @@ export type CardButton = { text: string; url: string }
 
 export const TAVERN_URL = "https://afengyue.com/5TkPU"
 
-const DEFAULT_LABELS = ["打开卡片", "启动酒馆"]
+const DEFAULT_LABELS = ["打开卡片", "启动风月AI"]
 
 function normalizeLink(raw: string) {
   const value = raw.trim()
@@ -56,8 +56,49 @@ export function cardJumpButtons(cardUrl: string): CardButton[] {
   const open = normalizeLink(cardUrl)
   const buttons: CardButton[] = []
   if (open && open !== TAVERN_URL) buttons.push({ text: "打开卡片", url: open })
-  buttons.push({ text: "启动酒馆", url: TAVERN_URL })
+  buttons.push({ text: "启动风月AI", url: TAVERN_URL })
   return buttons
+}
+
+function isLinkContinuation(line: string) {
+  const value = line.trim()
+  if (!value || /[\u4e00-\u9fff]/.test(value)) return false
+  return /^[A-Za-z0-9_%=&.?\-/]+$/.test(value)
+}
+
+export function lastCardUrl(text: string) {
+  const compact = text.replace(/\r/g, "").replace(/\n(?=[A-Za-z0-9_%=&.?\-/])/g, "")
+  const matches = compact.match(/https?:\/\/[^\s<>"']+/gi) ?? []
+  return matches.at(-1) ?? ""
+}
+
+export function splitCardsByClosingLink(raw: string) {
+  const text = raw.replace(/\r/g, "").trim()
+  if (!text) return []
+  if (/\n\s*---\s*\n/.test(text)) {
+    return text
+      .split(/\n\s*---\s*\n/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .slice(0, 30)
+  }
+  const lines = text.split("\n")
+  const cards: string[] = []
+  let buffer: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    buffer.push(lines[i])
+    if (!/https?:\/\//i.test(lines[i])) continue
+    while (i + 1 < lines.length && isLinkContinuation(lines[i + 1])) {
+      i += 1
+      buffer.push(lines[i])
+    }
+    const card = buffer.join("\n").trim()
+    if (card) cards.push(card)
+    buffer = []
+  }
+  const rest = buffer.join("\n").trim()
+  if (rest) cards.push(rest)
+  return cards.slice(0, 30)
 }
 
 export function formatCardPost(input: {

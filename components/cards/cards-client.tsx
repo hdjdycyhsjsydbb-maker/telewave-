@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { deleteCardPost, previewCharacterCards, publishCardNow, queuePreparedCards, rewriteCardPost, updateCardPost } from "@/app/actions/cards"
-import { parseCardButtons, TAVERN_URL } from "@/lib/card-format"
+import { parseCardButtons, splitCardsByClosingLink, TAVERN_URL } from "@/lib/card-format"
 
 type ChatOption = {
   id: number
@@ -103,7 +103,7 @@ export function CardsClient({
   const [notice, setNotice] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<number, string>>({})
 
-  const count = useMemo(() => (raw.trim() ? raw.split(/\n\s*---\s*\n/).filter((part) => part.trim()).length : 0), [raw])
+  const count = useMemo(() => splitCardsByClosingLink(raw).length, [raw])
 
   async function handlePreview() {
     setBusy(true)
@@ -166,7 +166,7 @@ export function CardsClient({
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <p className="text-sm leading-relaxed text-muted-foreground text-pretty">
-            把网页上复制的角色卡贴进来，多张可以连着贴。先点优化预览，确认名称、热度、详情、参数和标签，再加入排期。打开卡片用每张卡自己的链接。启动酒馆固定为 {TAVERN_URL}。
+            一次可以贴很多张。每张卡以它自己的打开链接结束，不用再加分隔线。先点优化预览，确认后再加入排期。打开卡片用每张卡结尾的链接。启动风月AI 固定为 {TAVERN_URL}。
           </p>
 
           {chats.length === 0 ? (

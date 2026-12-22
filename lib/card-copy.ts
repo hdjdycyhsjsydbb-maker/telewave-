@@ -1,6 +1,6 @@
 import { generateText } from "ai"
 import { uncensored, CARD_MODEL, extractJson, hasUncensoredKey } from "@/lib/ai"
-import { cardJumpButtons, formatCardPost, serializeCardButtons } from "@/lib/card-format"
+import { cardJumpButtons, formatCardPost, lastCardUrl, serializeCardButtons, splitCardsByClosingLink } from "@/lib/card-format"
 
 export type RewrittenCard = {
   name: string
@@ -24,11 +24,7 @@ function textOf(value: unknown) {
 }
 
 export function splitCardDrafts(raw: string) {
-  return raw
-    .split(/\n\s*---\s*\n/)
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0)
-    .slice(0, 12)
+  return splitCardsByClosingLink(raw)
 }
 
 export async function optimizePastedCards(raw: string): Promise<RewrittenCard[]> {
@@ -36,12 +32,14 @@ export async function optimizePastedCards(raw: string): Promise<RewrittenCard[]>
   if (!source) return []
   if (!hasUncensoredKey()) throw new Error("AI 未配置：缺少 UNCENSOREDLLM_API_KEY。到控制台复制密钥后填到环境变量。")
 
+  const cards = splitCardsByClosingLink(source)
+  const packed = cards.map((card, i) => `【卡片 ${i + 1}】\n${card}`).join("\n\n")
+
   const { text } = await generateText({
     model: uncensored(CARD_MODEL),
-    prompt: `下面是从网页复制的角色卡资料，可能有多张连在一起。请拆成一张一张，整理成字段。不要改写成广告，不要缩短详情，也不要扩写原文没有的情节。
+    prompt: `下面已经按「每张卡以打开链接结束」拆成 ${cards.length} 张。请逐张整理字段，顺序和数量都不要变。不要改写成广告，不要缩短详情，也不要扩写原文没有的情节。
 
-原文：
-${source}
+${packed}
 
 每张卡返回：
 - name：角色卡名称，用原文标题，不要加 #。
@@ -53,21 +51,21 @@ ${source}
 - source：这张卡对应的原文片段。
 
 硬性要求：
-- 启动酒馆的链接不要写进任何字段，系统会另加。
+- 启动风月AI 的链接不要写进任何字段，系统会另加。
 - 如果某张卡涉及未成年人，这张卡的 name、detail、cardUrl 全部留空。
-- 最多 12 张，顺序和原文一致。
+- 返回 ${cards.length} 张，顺序和原文一致。
 - 只返回 JSON 数组。不要解释。`,
   })
 
   const parsed = extractJson<unknown[]>(text)
   const rows = Array.isArray(parsed) ? parsed : []
 
-  return rows.slice(0, 12).flatMap((item) => {
-    const row = item as Draft
-    const name = textOf(row.name)
-    const detail = textOf(row.detail)
-    const cardUrl = textOf(row.cardUrl)
-    if (!name || !detail) return []
+  return cards.slice(0, 30).flatMap((sourceCard, i) => {
+    const row = rows[i] as Draft | undefined
+    const name = textOf(row?.name)
+    const detail = textOf(row?.detail)
+    const cardUrl = textOf(row?.cardUrl) || lastCardUrl(sourceCard)
+    if (!row || !name || !detail) return []
     const params = Array.isArray(row.params)
       ? row.params.flatMap((param) => {
           if (!param || typeof param !== "object") return []
@@ -83,7 +81,7 @@ ${source}
         name,
         post: formatCardPost({ name, heat: textOf(row.heat), detail, params, tags }),
         inviteLinks: serializeCardButtons(buttons),
-        rawText: textOf(row.source) || source,
+        rawText: sourceCard,
       },
     ]
   })
