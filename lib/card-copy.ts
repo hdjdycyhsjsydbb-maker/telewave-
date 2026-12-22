@@ -1,5 +1,5 @@
 import { generateText } from "ai"
-import { atlas, TEXT_MODEL, extractJson, hasAtlasKey } from "@/lib/ai"
+import { uncensored, CARD_MODEL, extractJson, hasUncensoredKey } from "@/lib/ai"
 import { cardJumpButtons, formatCardPost, serializeCardButtons } from "@/lib/card-format"
 
 export type RewrittenCard = {
@@ -34,10 +34,10 @@ export function splitCardDrafts(raw: string) {
 export async function optimizePastedCards(raw: string): Promise<RewrittenCard[]> {
   const source = raw.trim()
   if (!source) return []
-  if (!hasAtlasKey()) throw new Error("AI 未配置：缺少 ATLASCLOUD_API_KEY")
+  if (!hasUncensoredKey()) throw new Error("AI 未配置：缺少 UNCENSOREDLLM_API_KEY。到控制台复制密钥后填到环境变量。")
 
   const { text } = await generateText({
-    model: atlas(TEXT_MODEL),
+    model: uncensored(CARD_MODEL),
     prompt: `下面是从网页复制的角色卡资料，可能有多张连在一起。请拆成一张一张，整理成字段。不要改写成广告，不要缩短详情，也不要扩写原文没有的情节。
 
 原文：

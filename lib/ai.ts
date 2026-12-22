@@ -16,6 +16,20 @@ export function hasAtlasKey() {
   return Boolean(process.env.ATLASCLOUD_API_KEY)
 }
 
+// Character-card cleanup uses the user's UncensoredLLM account.
+// https://uncensoredllm.ai/docs — OpenAI-compatible, key from the billing console.
+export const uncensored = createOpenAICompatible({
+  name: "uncensoredllm",
+  baseURL: "https://api.uncensoredllm.ai/v1",
+  apiKey: process.env.UNCENSOREDLLM_API_KEY ?? "",
+})
+
+export const CARD_MODEL = "glm-5.3-uncensored"
+
+export function hasUncensoredKey() {
+  return Boolean(process.env.UNCENSOREDLLM_API_KEY)
+}
+
 /**
  * Extract the first JSON value (object or array) from a model response that may
  * include markdown code fences or extra prose. Returns null if none found.
