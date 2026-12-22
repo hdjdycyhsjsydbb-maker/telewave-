@@ -43,6 +43,14 @@ function getUserId() {
   return OWNER_ID
 }
 
+function aiError(err: unknown) {
+  const msg = err instanceof Error ? err.message : "优化失败"
+  if (/api key is not valid|invalid_api_key|unauthorized|401/i.test(msg)) {
+    return "密钥无效。请到控制台新建一把密钥，复制只显示一次的全文来替换。不要把密钥发到聊天里。"
+  }
+  return msg
+}
+
 export async function getCardQueue() {
   await ensureTables()
   const userId = getUserId()
@@ -61,8 +69,7 @@ export async function previewCharacterCards(raw: string) {
     if (cards.length === 0) return { ok: false as const, error: "没有整理出可发布的角色卡。请确认原文里有名称、详情和打开链接。" }
     return { ok: true as const, cards }
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "优化失败"
-    return { ok: false as const, error: msg }
+    return { ok: false as const, error: aiError(err) }
   }
 }
 
@@ -151,8 +158,7 @@ export async function rewriteCardPost(id: number) {
     revalidatePath("/cards")
     return { ok: true as const, content: next.post, name: next.name }
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "改写失败"
-    return { ok: false as const, error: msg }
+    return { ok: false as const, error: aiError(err) }
   }
 }
 
