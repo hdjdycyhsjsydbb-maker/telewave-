@@ -36,7 +36,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
  */
 export async function zenGenerateImage(
   prompt: string,
-  opts: { ratio?: string; negativePrompt?: string } = {},
+  opts: { ratio?: string; negativePrompt?: string; model?: string } = {},
 ): Promise<{ bytes: Uint8Array; contentType: string }> {
   // 1) Start the generation.
   const startRes = await fetch(`${BASE}/generations`, {
@@ -48,7 +48,7 @@ export async function zenGenerateImage(
       input: {
         positive_prompt: prompt,
         negative_prompt: opts.negativePrompt ?? "",
-        model: "GENERAL_SFW",
+        model: opts.model ?? "GENERAL_SFW",
         ratio: opts.ratio ?? "16:9",
         mode: "quality",
         batch_size: 1,

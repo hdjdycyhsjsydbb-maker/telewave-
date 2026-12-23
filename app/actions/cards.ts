@@ -121,9 +121,9 @@ export async function queuePreparedCards(input: {
   return { ok: true as const, queued: cards.length }
 }
 
-export async function generateCardImage(post: string) {
+export async function generateCardImage(prompt: string) {
   try {
-    const media = await generateCardCover(post)
+    const media = await generateCardCover(prompt)
     return { ok: true as const, ...media }
   } catch (err) {
     return { ok: false as const, error: err instanceof Error ? err.message : "生成图片失败" }

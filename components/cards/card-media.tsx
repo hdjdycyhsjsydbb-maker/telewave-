@@ -3,29 +3,29 @@
 import { useRef, useState } from "react"
 import { upload } from "@vercel/blob/client"
 import { Button } from "@/components/ui/button"
+import { Textarea } from "@/components/ui/textarea"
 import { generateCardImage } from "@/app/actions/cards"
 
 export type CardMediaValue = { path: string; kind: "image" | "video" } | null
 
 export function CardMediaControl({
-  post,
   value,
   disabled,
   onChange,
 }: {
-  post: string
   value: CardMediaValue
   disabled?: boolean
   onChange: (value: CardMediaValue) => void
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
+  const [prompt, setPrompt] = useState("")
   const [busy, setBusy] = useState<"generate" | "upload" | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   async function generate() {
     setBusy("generate")
     setError(null)
-    const res = await generateCardImage(post)
+    const res = await generateCardImage(prompt)
     setBusy(null)
     if (!res.ok) {
       setError(res.error)
@@ -69,11 +69,19 @@ export function CardMediaControl({
           />
         )
       ) : (
-        <p className="text-xs text-muted-foreground">每条帖子可以带 1 张图或 1 段视频。生成的是着装封面，不会生成露骨画面。</p>
+        <p className="text-xs text-muted-foreground">每条帖子可以带 1 张图或 1 段视频。图片按你写的提示词生成。</p>
       )}
+      <Textarea
+        value={prompt}
+        disabled={disabled || busy !== null}
+        onChange={(e) => setPrompt(e.target.value)}
+        placeholder="写生图提示词"
+        aria-label="生图提示词"
+        className="min-h-20"
+      />
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" variant="secondary" disabled={disabled || busy !== null} onClick={generate}>
-          {busy === "generate" ? "正在生成…" : "按帖子生成图片"}
+        <Button type="button" size="sm" variant="secondary" disabled={disabled || busy !== null || !prompt.trim()} onClick={generate}>
+          {busy === "generate" ? "正在生成…" : "用提示词生成图片"}
         </Button>
         <Button type="button" size="sm" variant="secondary" disabled={disabled || busy !== null} onClick={() => inputRef.current?.click()}>
           {busy === "upload" ? "正在上传…" : "上传图片或视频"}

@@ -12,7 +12,7 @@ export default async function CardsPage() {
     <>
       <PageHeader
         title="角色卡排期"
-        description="一次贴很多张。每条帖子可以带一张图或一段视频，也可以按文案生成封面，发出时一起发到频道。"
+        description="一次贴很多张。每条帖子可以带一张图或一段视频。图片按你写的提示词生成，发出时和帖子一起发到频道。"
       />
       <CardsClient
         chats={chats.map((chat) => ({

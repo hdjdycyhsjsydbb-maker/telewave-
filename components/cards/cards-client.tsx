@@ -270,7 +270,6 @@ export function CardsClient({
                   />
                   <CardButtons raw={preview.inviteLinks} />
                   <CardMediaControl
-                    post={preview.post}
                     disabled={busy}
                     value={preview.mediaPath ? { path: preview.mediaPath, kind: preview.mediaKind === "video" ? "video" : "image" } : null}
                     onChange={(media) =>
@@ -318,7 +317,6 @@ export function CardsClient({
                   />
                   <CardButtons raw={post.inviteLinks} />
                   <CardMediaControl
-                    post={value}
                     disabled={locked}
                     value={post.mediaPath ? { path: post.mediaPath, kind: post.mediaKind === "video" ? "video" : "image" } : null}
                     onChange={async (media) => {
