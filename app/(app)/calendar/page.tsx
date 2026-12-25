@@ -2,6 +2,7 @@ import { CalendarClient, type CalendarChat, type CalendarPost } from "@/componen
 import { getChatsForUser } from "@/app/actions/bots"
 import { getPosts } from "@/app/actions/posts"
 import { getScheduledDrafts } from "@/app/actions/pipeline"
+import { getCardQueue } from "@/app/actions/cards"
 
 // Map an AI draft's lifecycle status onto the calendar's status vocabulary.
 function draftStatus(s: string): string {
@@ -16,10 +17,11 @@ export default async function CalendarPage({
   searchParams: Promise<{ when?: string }>
 }) {
   const { when } = await searchParams
-  const [chatRows, postRows, draftRows] = await Promise.all([
+  const [chatRows, postRows, draftRows, cardQueue] = await Promise.all([
     getChatsForUser(),
     getPosts(),
     getScheduledDrafts(),
+    getCardQueue(),
   ])
 
   const chats: CalendarChat[] = chatRows.map((c) => ({
@@ -56,5 +58,17 @@ export default async function CalendarPage({
     sentAt: d.publishedAt ? new Date(d.publishedAt).toISOString() : null,
   }))
 
-  return <CalendarClient chats={chats} posts={[...manualPosts, ...aiPosts]} startTomorrow={when === "tomorrow"} />
+  const cardPosts: CalendarPost[] = cardQueue.rows.map((row) => ({
+    id: row.id,
+    source: "card",
+    chatId: row.chatId,
+    chatTitle: row.chatTitle ?? row.name ?? "角色卡",
+    content: row.content ?? row.rawText,
+    imageUrls: null,
+    scheduledAt: new Date(row.scheduledAt).toISOString(),
+    status: row.status === "ready" || row.status === "sending" ? "scheduled" : row.status,
+    sentAt: row.sentAt ? new Date(row.sentAt).toISOString() : null,
+  }))
+
+  return <CalendarClient chats={chats} posts={[...manualPosts, ...aiPosts, ...cardPosts]} startTomorrow={when === "tomorrow"} />
 }

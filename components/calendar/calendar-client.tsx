@@ -18,6 +18,7 @@ import Image from "next/image"
 import { Plus, ChevronLeft, ChevronRight, Clock, Sparkles, Send, Trash2, X, ImageIcon, Loader2, Bot } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { createPost, publishNow, deletePost, generateImagesForPost } from "@/app/actions/posts"
+import { deleteCardPost, publishCardNow } from "@/app/actions/cards"
 import { publishDraft, deleteDraft } from "@/app/actions/pipeline"
 
 export type CalendarChat = {
@@ -30,7 +31,7 @@ export type CalendarChat = {
 
 export type CalendarPost = {
   id: number
-  source: "manual" | "ai"
+  source: "manual" | "ai" | "card"
   kind?: string
   chatId: number
   chatTitle: string | null
@@ -213,6 +214,7 @@ export function CalendarClient({
   function doPublish(p: CalendarPost) {
     startTransition(async () => {
       if (p.source === "ai") await publishDraft(p.id)
+      else if (p.source === "card") await publishCardNow(p.id)
       else await publishNow(p.id)
       router.refresh()
     })
@@ -220,6 +222,7 @@ export function CalendarClient({
   function doDelete(p: CalendarPost) {
     startTransition(async () => {
       if (p.source === "ai") await deleteDraft(p.id)
+      else if (p.source === "card") await deleteCardPost(p.id)
       else await deletePost(p.id)
       router.refresh()
     })
