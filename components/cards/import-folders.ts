@@ -11,10 +11,23 @@ function filePath(file: File) {
   return (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name
 }
 
+function clean(value: string) {
+  return value.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim()
+}
+
 function htmlToText(html: string) {
   const doc = new DOMParser().parseFromString(html, "text/html")
   doc.querySelectorAll("script,style,noscript").forEach((node) => node.remove())
-  return (doc.body?.innerText || "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 12000)
+  const story = [
+    doc.querySelector("h1")?.textContent,
+    doc.querySelector(".hero-sub")?.textContent,
+    ...Array.from(doc.querySelectorAll(".story p, .c-name, .c-age, .c-role, .c-meta, .char-main p")).map((node) => node.textContent),
+  ]
+    .map((part) => clean(part || ""))
+    .filter(Boolean)
+    .join("\n\n")
+  if (story.length > 80) return story.slice(0, 8000)
+  return clean(doc.body?.innerText || "").slice(0, 8000)
 }
 
 function readJson(raw: string) {
@@ -22,25 +35,6 @@ function readJson(raw: string) {
     return JSON.parse(raw) as unknown
   } catch {
     return null
-  }
-}
-
-function collectText(value: unknown, out: string[], depth = 0) {
-  if (depth > 4 || out.join("\n").length > 8000) return
-  if (typeof value === "string") {
-    const text = value.trim()
-    if (text && !text.startsWith("data:") && text.length < 4000) out.push(text)
-    return
-  }
-  if (Array.isArray(value)) {
-    value.slice(0, 40).forEach((item) => collectText(item, out, depth + 1))
-    return
-  }
-  if (value && typeof value === "object") {
-    Object.entries(value as Record<string, unknown>).forEach(([key, item]) => {
-      if (/base64|image|avatar|cover/i.test(key)) return
-      collectText(item, out, depth + 1)
-    })
   }
 }
 
@@ -54,12 +48,17 @@ function nameFrom(info: unknown, folder: string) {
   return folder.split("/").pop() || "未命名角色"
 }
 
-function urlFrom(info: unknown, html: string) {
-  const texts: string[] = []
-  collectText(info, texts)
-  texts.push(html)
-  const match = texts.join("\n").match(/https?:\/\/[^\s"'<>]+/)
-  return match?.[0] ?? ""
+function textField(row: Record<string, unknown>, keys: string[]) {
+  for (const key of keys) {
+    const value = row[key]
+    if (typeof value === "string" && value.trim() && !value.startsWith("data:")) return value.trim()
+  }
+  return ""
+}
+
+function urlFrom(info: unknown) {
+  if (!info || typeof info !== "object") return ""
+  return textField(info as Record<string, unknown>, ["detail_url", "card_url", "cardUrl", "url", "link"])
 }
 
 export async function readCardFolders(files: FileList | File[]) {
@@ -79,14 +78,20 @@ export async function readCardFolders(files: FileList | File[]) {
     const html = htmlFile ? await htmlFile.text() : ""
     const infoRaw = infoFile ? await infoFile.text() : ""
     const info = readJson(infoRaw)
-    const lines: string[] = []
-    collectText(info, lines)
+    const row = info && typeof info === "object" ? (info as Record<string, unknown>) : {}
+    const title = textField(row, ["title", "name", "角色名", "名称"]) || nameFrom(info, folder)
+    const description = textField(row, ["description"])
+    const extra = textField(row, ["detail_description"])
+    const cardUrl = urlFrom(info)
     cards.push({
       folder,
-      name: nameFrom(info, folder),
-      info: lines.join("\n").slice(0, 8000) || infoRaw.slice(0, 8000),
+      name: title,
+      info: [`标题：${title}`, description ? `简介：${description}` : "", extra ? `补充：${extra}` : "", cardUrl ? `打开链接：${cardUrl}` : ""]
+        .filter(Boolean)
+        .join("\n")
+        .slice(0, 8000),
       body: htmlToText(html),
-      cardUrl: urlFrom(info, html),
+      cardUrl,
       cover,
     })
   }

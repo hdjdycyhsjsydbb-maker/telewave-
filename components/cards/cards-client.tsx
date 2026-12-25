@@ -3,7 +3,8 @@
 import { useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 import { Textarea } from "@/components/ui/textarea"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
@@ -113,8 +114,15 @@ export function CardsClient({
     if (!list || list.length === 0) return
     setBusy(true)
     setError(null)
-    setNotice(null)
-    const imported = await readCardFolders(list)
+    setNotice(`已选 ${list.length} 个文件，正在读取。`)
+    let imported
+    try {
+      imported = await readCardFolders(list)
+    } catch (err) {
+      setBusy(false)
+      setError(err instanceof Error ? err.message : "读取文件夹失败")
+      return
+    }
     setFound(imported.length)
     if (imported.length === 0) {
       setBusy(false)
@@ -124,11 +132,16 @@ export function CardsClient({
     const media = await Promise.all(
       imported.map(async (card) => {
         if (!card.cover) return null
-        const blob = await upload(`cards/${Date.now()}-${card.cover.name}`, card.cover, {
-          access: "private",
-          handleUploadUrl: "/api/cards/upload",
-        })
-        return blob.pathname
+        try {
+          const blob = await upload(`cards/${Date.now()}-${card.cover.name}`, card.cover, {
+            access: "private",
+            handleUploadUrl: "/api/cards/upload",
+          })
+          return blob.pathname
+        } catch (err) {
+          setError(err instanceof Error ? `封面上传失败：${err.message}` : "封面上传失败")
+          return null
+        }
       }),
     )
     const res = await previewImportedCards(imported.map(({ name, info, body, cardUrl }) => ({ name, info, body, cardUrl })))
@@ -224,22 +237,27 @@ export function CardsClient({
 
           <div className="flex flex-col gap-2">
             <span className="text-sm font-medium text-foreground">角色卡文件夹{found > 0 ? ` · ${found} 个` : ""}</span>
-            <Button type="button" variant="secondary" disabled={busy} onClick={() => folderRef.current?.click()}>
+            <label className={cn(buttonVariants({ variant: "secondary" }), busy && "pointer-events-none opacity-50")}>
               {busy ? "正在读取并改写…" : "选择文件夹"}
-            </Button>
-            <input
-              ref={folderRef}
-              type="file"
-              multiple
-              className="sr-only"
-              aria-label="选择包含角色卡文件夹的目录"
-              {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
-              onChange={(e) => {
-                const list = e.target.files
-                e.target.value = ""
-                void handleImport(list)
-              }}
-            />
+              <input
+                ref={(node) => {
+                  folderRef.current = node
+                  node?.setAttribute("webkitdirectory", "")
+                  node?.setAttribute("directory", "")
+                }}
+                type="file"
+                multiple
+                className="sr-only"
+                aria-label="选择包含角色卡文件夹的目录"
+                disabled={busy}
+                onChange={(e) => {
+                  const list = e.target.files
+                  e.target.value = ""
+                  void handleImport(list)
+                }}
+              />
+            </label>
+            <p className="text-xs leading-relaxed text-muted-foreground">选上一层目录。每个角色卡文件夹里要有角色卡.html、信息.json 和 cover.jpg。</p>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
