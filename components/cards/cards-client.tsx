@@ -35,13 +35,23 @@ type CardPost = {
   error: string | null
 }
 
+function plannedTimes(count: number, queued: CardPost[]) {
+  const latest = queued
+    .filter((post) => post.status === "ready" || post.status === "sending")
+    .reduce((max, post) => Math.max(max, new Date(post.scheduledAt).getTime()), 0)
+  const first = latest > Date.now() ? latest + 3 * 60 * 60 * 1000 : Date.now() + 2 * 60 * 1000
+  return Array.from({ length: count }, (_, index) => new Date(first + index * 3 * 60 * 60 * 1000))
+}
+
 function formatWhen(iso: string) {
   return new Date(iso).toLocaleString("zh-CN", {
     timeZone: "Asia/Shanghai",
-    month: "numeric",
+    year: "numeric",
+    month: "long",
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    hour12: false,
   })
 }
 
@@ -293,6 +303,7 @@ export function CardsClient({
               {previews.map((preview, index) => (
                 <div key={`${preview.name}-${index}`} className="flex flex-col gap-2 rounded-md border border-border p-3">
                   <p className="text-sm font-medium text-foreground">{preview.name}</p>
+                  <p className="text-sm text-foreground">发布时间：{formatWhen(plannedTimes(previews.length, posts)[index].toISOString())}</p>
                   <Textarea
                     value={preview.post}
                     onChange={(e) =>
@@ -334,9 +345,10 @@ export function CardsClient({
                 <CardHeader className="flex flex-row items-start justify-between gap-3">
                   <div className="min-w-0">
                     <CardTitle className="text-base">{post.name || "未命名角色"}</CardTitle>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {formatWhen(post.scheduledAt)} · {post.chatTitle ?? "频道"}
+                    <p className="mt-1 text-sm text-foreground">
+                      发布时间：{formatWhen(post.scheduledAt)}
                     </p>
+                    <p className="text-xs text-muted-foreground">{post.chatTitle ?? "频道"}</p>
                   </div>
                   <Badge variant={post.status === "failed" ? "destructive" : "secondary"}>{STATUS[post.status] ?? post.status}</Badge>
                 </CardHeader>

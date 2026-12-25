@@ -8,7 +8,7 @@ import { OWNER_ID } from "@/lib/gate"
 import { deliverCardPost } from "@/lib/deliver-media"
 import { cardMediaPath, generateCardCover } from "@/lib/card-media"
 import { optimizeImportedCards, optimizePastedCards, type RewrittenCard } from "@/lib/card-copy"
-import { parseCardButtons } from "@/lib/card-format"
+import { appendBornLine, extractBornAt, parseCardButtons } from "@/lib/card-format"
 
 let ready: Promise<void> | null = null
 
@@ -240,6 +240,7 @@ async function deliverCard(row: typeof cardPosts.$inferSelect) {
     row.inviteLinks = next.inviteLinks
   }
 
+  content = appendBornLine(content, extractBornAt(`${content}\n${row.rawText}`))
   const res = await deliverCardPost(bot.token, row.chatId, content, row.mediaPath, row.mediaKind, parseCardButtons(row.inviteLinks))
   if (!res.ok) {
     await db.update(cardPosts).set({ status: "failed", error: res.error }).where(eq(cardPosts.id, row.id))

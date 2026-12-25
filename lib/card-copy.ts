@@ -1,6 +1,6 @@
 import { generateText } from "ai"
 import { uncensored, CARD_MODEL, extractJson, hasUncensoredKey } from "@/lib/ai"
-import { cardJumpButtons, formatCardPost, lastCardUrl, serializeCardButtons, splitCardsByClosingLink } from "@/lib/card-format"
+import { appendBornLine, cardJumpButtons, extractBornAt, formatCardPost, lastCardUrl, serializeCardButtons, splitCardsByClosingLink } from "@/lib/card-format"
 
 export type RewrittenCard = {
   name: string
@@ -82,7 +82,7 @@ function cardFromDraft(row: Draft | undefined, sourceCard: string, fallbackUrl =
   const tags = Array.isArray(row.tags) ? row.tags.map(textOf).filter(Boolean) : []
   return {
     name,
-    post: formatCardPost({ name, heat: textOf(row.heat), detail, params, tags }),
+    post: appendBornLine(formatCardPost({ name, heat: textOf(row.heat), detail, params, tags }), extractBornAt(sourceCard)),
     inviteLinks: serializeCardButtons(cardJumpButtons(cardUrl)),
     rawText: sourceCard,
   }

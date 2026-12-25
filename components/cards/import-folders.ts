@@ -92,6 +92,16 @@ function textField(row: Record<string, unknown>, keys: string[]) {
   return ""
 }
 
+function bornFrom(info: unknown) {
+  if (!info || typeof info !== "object") return ""
+  const row = info as Record<string, unknown>
+  for (const [key, value] of Object.entries(row)) {
+    if (!/创建|诞生|create|created|birth|born|首次发布/i.test(key)) continue
+    if (typeof value === "string" || typeof value === "number") return String(value)
+  }
+  return ""
+}
+
 function urlFrom(info: unknown) {
   if (!info || typeof info !== "object") return ""
   return textField(info as Record<string, unknown>, ["detail_url", "card_url", "cardUrl", "url", "link"])
@@ -119,10 +129,11 @@ export async function readCardFolders(files: FileList | File[]) {
     const description = textField(row, ["description"])
     const extra = textField(row, ["detail_description"])
     const cardUrl = urlFrom(info)
+    const bornAt = bornFrom(info)
     cards.push({
       folder,
       name: title,
-      info: [`标题：${title}`, description ? `简介：${description}` : "", extra ? `补充：${extra}` : "", cardUrl ? `打开链接：${cardUrl}` : ""]
+      info: [`标题：${title}`, description ? `简介：${description}` : "", extra ? `补充：${extra}` : "", bornAt ? `诞生时间：${bornAt}` : "", cardUrl ? `打开链接：${cardUrl}` : ""]
         .filter(Boolean)
         .join("\n")
         .slice(0, 8000),

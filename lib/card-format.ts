@@ -107,6 +107,7 @@ export function formatCardPost(input: {
   detail: string
   params: { label: string; value: string }[]
   tags: string[]
+  bornAt?: string | null
 }) {
   const name = oneLine(input.name)
   const heat = oneLine(input.heat).replace(/热度$/, "").trim()
@@ -118,5 +119,49 @@ export function formatCardPost(input: {
   if (detail) blocks.push("", "详情", detail)
   if (params) blocks.push("", "参数", params)
   if (tags.length > 0) blocks.push("", tags.map((tag) => `#${tag}`).join(" "))
-  return blocks.join("\n")
+  return appendBornLine(blocks.join("\n"), input.bornAt)
+}
+
+const BORN_KEY = /创建|诞生|create|created|birth|born|首次发布/i
+
+export function formatBornStamp(value: string) {
+  const text = value.trim()
+  const labeled = text.match(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日(?:\s*(\d{1,2})\s*[:：]\s*(\d{1,2}))?/)
+  const numeric = text.match(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s](\d{1,2}):(\d{1,2}))?/)
+  const match = labeled ?? numeric
+  if (!match) return null
+  const [, year, month, day, hour = "0", minute = "0"] = match
+  const pad = (part: string) => part.padStart(2, "0")
+  return `${year}年${pad(month)}月${pad(day)}日 ${pad(hour)}:${pad(minute)}`
+}
+
+export function extractBornAt(source: string) {
+  const labeledLine = source.match(/(?:诞生|创建|首次发布)[^\d]{0,16}(\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日(?:\s*\d{1,2}\s*[:：]\s*\d{1,2})?|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?:[T\s]\d{1,2}:\d{1,2})?)/)
+  if (labeledLine) return formatBornStamp(labeledLine[1])
+  try {
+    const json = JSON.parse(source) as unknown
+    const found = findBornValue(json)
+    if (found) return formatBornStamp(found)
+  } catch {
+    // Source is card text, not JSON.
+  }
+  return null
+}
+
+function findBornValue(value: unknown, key = ""): string | null {
+  if (typeof value === "string" || typeof value === "number") {
+    return BORN_KEY.test(key) ? String(value) : null
+  }
+  if (!value || typeof value !== "object") return null
+  for (const [childKey, child] of Object.entries(value)) {
+    const found = findBornValue(child, childKey)
+    if (found) return found
+  }
+  return null
+}
+
+export function appendBornLine(post: string, bornAt?: string | null) {
+  const stamp = bornAt ? formatBornStamp(bornAt) ?? (/^\d{4}年/.test(bornAt) ? bornAt : null) : null
+  if (!stamp || post.includes("诞生于")) return post.trim()
+  return `${post.trim()}\n\n✨诞生于: ${stamp}`
 }
