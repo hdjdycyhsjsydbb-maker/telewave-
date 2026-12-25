@@ -3,15 +3,14 @@
 import { useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Button, buttonVariants } from "@/components/ui/button"
-import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { upload } from "@vercel/blob/client"
 import { deleteCardPost, previewImportedCards, publishCardNow, queuePreparedCards, rewriteCardPost, setCardMedia, updateCardPost } from "@/app/actions/cards"
-import { readCardFolders } from "@/components/cards/import-folders"
+import { filesFromDrop, readCardFolders, type ImportedFolder } from "@/components/cards/import-folders"
 import { CardMediaControl } from "@/components/cards/card-media"
 import { parseCardButtons, TAVERN_URL } from "@/lib/card-format"
 
@@ -100,7 +99,8 @@ export function CardsClient({
 }) {
   const router = useRouter()
   const folderRef = useRef<HTMLInputElement>(null)
-  const [found, setFound] = useState(0)
+  const [uploaded, setUploaded] = useState<ImportedFolder[]>([])
+  const [fileNames, setFileNames] = useState<string[]>([])
   const [previews, setPreviews] = useState<{ name: string; post: string; inviteLinks: string; rawText: string; mediaPath?: string | null; mediaKind?: string | null }[]>([])
   const [target, setTarget] = useState(chats[0] ? `${chats[0].botId}:${chats[0].chatId}` : "")
   const [startAt, setStartAt] = useState(nextSlotValue)
@@ -110,25 +110,39 @@ export function CardsClient({
   const [notice, setNotice] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<number, string>>({})
 
-  async function handleImport(list: FileList | null) {
-    if (!list || list.length === 0) return
+  function filePathName(file: File) {
+    return (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name
+  }
+
+  async function handleUpload(list: FileList | File[] | null) {
+    const files = list ? Array.from(list) : []
+    if (files.length === 0) {
+      setError("没有收到文件。请再点上传文件夹，或把文件夹拖进框里。")
+      return
+    }
+    setError(null)
+    setNotice(null)
+    setPreviews([])
+    setFileNames(files.map((file) => filePathName(file)))
+    try {
+      const imported = await readCardFolders(files)
+      setUploaded(imported)
+      if (imported.length === 0) setError("这些文件里没有角色卡文件夹。每个文件夹要有角色卡.html、信息.json 和 cover.jpg。")
+    } catch (err) {
+      setUploaded([])
+      setError(err instanceof Error ? err.message : "读取文件夹失败")
+    }
+  }
+
+  async function handleRewrite() {
+    if (uploaded.length === 0) {
+      setError("先上传文件夹，再点 AI 改写。")
+      return
+    }
     setBusy(true)
     setError(null)
-    setNotice(`已选 ${list.length} 个文件，正在读取。`)
-    let imported
-    try {
-      imported = await readCardFolders(list)
-    } catch (err) {
-      setBusy(false)
-      setError(err instanceof Error ? err.message : "读取文件夹失败")
-      return
-    }
-    setFound(imported.length)
-    if (imported.length === 0) {
-      setBusy(false)
-      setError("没有读到角色卡文件夹。每个文件夹里要有角色卡.html、信息.json，封面用 cover.jpg。")
-      return
-    }
+    setNotice("正在改写成 Telegram 文案。")
+    const imported = uploaded
     const media = await Promise.all(
       imported.map(async (card) => {
         if (!card.cover) return null
@@ -182,7 +196,8 @@ export function CardsClient({
       setError(res.error)
       return
     }
-    setFound(0)
+    setUploaded([])
+    setFileNames([])
     setPreviews([])
     setNotice(`已排入 ${res.queued} 条。发出前还可以改文案。`)
     router.refresh()
@@ -204,7 +219,7 @@ export function CardsClient({
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <p className="text-sm leading-relaxed text-muted-foreground text-pretty">
-            一次选很多个角色卡文件夹。每个文件夹里是角色卡.html、信息.json 和 cover.jpg。导入后按文件夹内容改写，封面跟着帖子一起发。启动风月AI 固定为 {TAVERN_URL}。
+            上传包含很多角色卡文件夹的上一层目录。上传后会列出文件名，再点 AI 改写，生成 Telegram 文案。启动风月AI 固定为 {TAVERN_URL}。
           </p>
 
           {chats.length === 0 ? (
@@ -235,10 +250,17 @@ export function CardsClient({
             </div>
           )}
 
-          <div className="flex flex-col gap-2">
-            <span className="text-sm font-medium text-foreground">角色卡文件夹{found > 0 ? ` · ${found} 个` : ""}</span>
-            <label className={cn(buttonVariants({ variant: "secondary" }), busy && "pointer-events-none opacity-50")}>
-              {busy ? "正在读取并改写…" : "选择文件夹"}
+          <div
+            className="flex flex-col gap-3 rounded-md border border-dashed border-border p-3"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault()
+              void filesFromDrop(e.dataTransfer.items).then((files) => handleUpload(files))
+            }}
+          >
+            <span className="text-sm font-medium text-foreground">角色卡文件夹{uploaded.length > 0 ? ` · ${uploaded.length} 个` : ""}</span>
+            <label className="relative inline-flex h-8 cursor-pointer items-center rounded-md bg-secondary px-3 text-sm font-medium text-secondary-foreground">
+              上传文件夹
               <input
                 ref={(node) => {
                   folderRef.current = node
@@ -247,17 +269,25 @@ export function CardsClient({
                 }}
                 type="file"
                 multiple
-                className="sr-only"
-                aria-label="选择包含角色卡文件夹的目录"
+                aria-label="上传文件夹"
                 disabled={busy}
+                className="absolute inset-0 cursor-pointer opacity-0"
                 onChange={(e) => {
                   const list = e.target.files
-                  e.target.value = ""
-                  void handleImport(list)
+                  e.currentTarget.value = ""
+                  void handleUpload(list)
                 }}
               />
             </label>
-            <p className="text-xs leading-relaxed text-muted-foreground">选上一层目录。每个角色卡文件夹里要有角色卡.html、信息.json 和 cover.jpg。</p>
+            {fileNames.length > 0 ? (
+              <ul className="max-h-40 overflow-y-auto text-sm leading-relaxed text-foreground">
+                {fileNames.map((name) => (
+                  <li key={name}>{name}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs leading-relaxed text-muted-foreground">点上传文件夹，或把文件夹拖进这里。每个角色卡文件夹里要有角色卡.html、信息.json 和 cover.jpg。</p>
+            )}
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
@@ -292,7 +322,10 @@ export function CardsClient({
           {notice ? <p className="text-sm text-foreground">{notice}</p> : null}
 
           <div className="flex flex-wrap gap-2">
-            <Button type="button" disabled={busy || chats.length === 0 || previews.length === 0} onClick={handleQueue}>
+            <Button type="button" disabled={busy || uploaded.length === 0} onClick={() => void handleRewrite()}>
+              {busy ? "正在改写…" : "AI 改写"}
+            </Button>
+            <Button type="button" variant="secondary" disabled={busy || chats.length === 0 || previews.length === 0} onClick={handleQueue}>
               加入排期
             </Button>
           </div>

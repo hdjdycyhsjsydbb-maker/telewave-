@@ -11,6 +11,42 @@ function filePath(file: File) {
   return (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name
 }
 
+function withPath(file: File, path: string) {
+  Object.defineProperty(file, "webkitRelativePath", { value: path })
+  return file
+}
+
+async function readEntries(reader: FileSystemDirectoryReader) {
+  const all: FileSystemEntry[] = []
+  let batch: FileSystemEntry[] = []
+  do {
+    batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject))
+    all.push(...batch)
+  } while (batch.length > 0)
+  return all
+}
+
+async function walkEntry(entry: FileSystemEntry, prefix: string, out: File[]) {
+  if (entry.isFile) {
+    const file = await new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject))
+    out.push(withPath(file, `${prefix}${file.name}`))
+    return
+  }
+  if (!entry.isDirectory) return
+  const children = await readEntries((entry as FileSystemDirectoryEntry).createReader())
+  for (const child of children) await walkEntry(child, `${prefix}${entry.name}/`, out)
+}
+
+export async function filesFromDrop(items: DataTransferItemList) {
+  const entries = Array.from(items)
+    .map((item) => item.webkitGetAsEntry?.() ?? null)
+    .filter((entry): entry is FileSystemEntry => Boolean(entry))
+  if (entries.length === 0) return Array.from(items).flatMap((item) => item.getAsFile() ?? [])
+  const files: File[] = []
+  for (const entry of entries) await walkEntry(entry, "", files)
+  return files
+}
+
 function clean(value: string) {
   return value.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim()
 }
