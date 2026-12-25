@@ -161,15 +161,11 @@ export function AgentClient({
   }[]
 }) {
   const router = useRouter()
-  const [tab, setTab] = useState(agent ? "console" : "setup")
+  const [tab, setTab] = useState("console")
 
   return (
     <Tabs value={tab} onValueChange={setTab} className="gap-6">
       <TabsList>
-        <TabsTrigger value="setup">
-          <Bot className="mr-1.5 size-4" />
-          员工设定
-        </TabsTrigger>
         <TabsTrigger value="console">
           <Zap className="mr-1.5 size-4" />
           工作台
@@ -180,20 +176,10 @@ export function AgentClient({
         </TabsTrigger>
       </TabsList>
 
-      <TabsContent value="setup">
-        <SetupForm
-          agent={agent}
-          targets={targets}
-          contentStats={contentStats}
-          posts={posts}
-          onSaved={() => { setTab("console"); router.refresh() }}
-        />
-      </TabsContent>
-
       <TabsContent value="console">
         <div className="flex flex-col gap-3">
           <p className="text-sm leading-relaxed text-muted-foreground text-pretty">
-            你负责上传角色卡文件夹。AI 员工只改写这些文案，再按你选的时间发出，不会自己写新帖。
+            你一次性上传很多文件夹，也可以每天再传一批。AI 员工改写文案，并排到 12:30、18:30、21:30，新的一批会接在已有排期后面。
           </p>
           <CardsClient chats={cardChats} posts={cardPosts} />
         </div>

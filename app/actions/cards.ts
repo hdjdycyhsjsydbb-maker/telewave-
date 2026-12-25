@@ -90,21 +90,54 @@ export async function previewCharacterCards(raw: string) {
   }
 }
 
+const PEAKS = [
+  { hour: 12, minute: 30 },
+  { hour: 18, minute: 30 },
+  { hour: 21, minute: 30 },
+]
+
+function shanghaiSlot(year: number, month: number, day: number, hour: number, minute: number) {
+  return new Date(Date.UTC(year, month - 1, day, hour - 8, minute, 0, 0))
+}
+
+function planCardTimes(count: number, taken: Date[]) {
+  const blocked = new Set(taken.map((date) => date.getTime()))
+  const latest = taken.reduce((max, date) => Math.max(max, date.getTime()), Date.now())
+  const start = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(latest))
+  const parts = Object.fromEntries(start.map((part) => [part.type, part.value]))
+  const year = Number(parts.year)
+  const month = Number(parts.month)
+  const day = Number(parts.day)
+  const slots: Date[] = []
+  for (let offset = 0; slots.length < count && offset < 400; offset += 1) {
+    const cursor = new Date(Date.UTC(year, month - 1, day + offset))
+    for (const peak of PEAKS) {
+      const when = shanghaiSlot(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, cursor.getUTCDate(), peak.hour, peak.minute)
+      if (when.getTime() <= latest + 20 * 60 * 1000 || blocked.has(when.getTime())) continue
+      slots.push(when)
+      blocked.add(when.getTime())
+      if (slots.length >= count) break
+    }
+  }
+  return slots
+}
+
 export async function queuePreparedCards(input: {
   cards: (RewrittenCard & { mediaPath?: string | null; mediaKind?: string | null })[]
   botId: number
   chatId: number
-  startAt: string
-  intervalHours: number
+  startAt?: string
+  intervalHours?: number
 }) {
   await ensureTables()
   const userId = getUserId()
   const cards = input.cards.filter((card) => card.post.trim())
   if (cards.length === 0) return { ok: false as const, error: "先优化出预览，再加入排期。" }
-
-  const start = new Date(input.startAt)
-  if (Number.isNaN(start.getTime())) return { ok: false as const, error: "开始时间无效" }
-  const interval = Math.min(48, Math.max(1, input.intervalHours || 6))
 
   const [chat] = await db
     .select()
@@ -112,6 +145,13 @@ export async function queuePreparedCards(input: {
     .where(and(eq(chats.userId, userId), eq(chats.botId, input.botId), eq(chats.chatId, input.chatId)))
     .limit(1)
   if (!chat) return { ok: false as const, error: "找不到这个频道，请先到「频道与群组」绑定。" }
+
+  const existing = await db
+    .select({ scheduledAt: cardPosts.scheduledAt })
+    .from(cardPosts)
+    .where(and(eq(cardPosts.userId, userId), inArray(cardPosts.status, ["ready", "sending"])))
+  const slots = planCardTimes(cards.length, existing.map((row) => row.scheduledAt))
+  if (slots.length < cards.length) return { ok: false as const, error: "排期已满，稍后再上传。" }
 
   await db.insert(cardPosts).values(
     cards.map((item, i) => ({
@@ -125,14 +165,14 @@ export async function queuePreparedCards(input: {
       botId: chat.botId,
       chatId: chat.chatId,
       chatTitle: chat.title,
-      scheduledAt: new Date(start.getTime() + i * interval * 60 * 60 * 1000),
+      scheduledAt: slots[i],
       status: "ready" as const,
     })),
   )
 
   revalidatePath("/cards")
   revalidatePath("/calendar")
-  return { ok: true as const, queued: cards.length }
+  return { ok: true as const, queued: cards.length, times: slots.map((slot) => slot.toISOString()) }
 }
 
 export async function generateCardImage(prompt: string) {

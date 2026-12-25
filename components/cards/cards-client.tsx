@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { upload } from "@vercel/blob/client"
@@ -34,20 +33,6 @@ type CardPost = {
   scheduledAt: string
   status: string
   error: string | null
-}
-
-const INTERVALS = [3, 4, 6, 8, 12, 24]
-
-function nextSlotValue() {
-  const peaks = [12.5, 18.5, 21.5]
-  const now = new Date()
-  const hour = now.getHours() + now.getMinutes() / 60
-  const next = peaks.find((peak) => peak > hour + 0.25) ?? peaks[0] + 24
-  const when = new Date(now)
-  if (next >= 24) when.setDate(when.getDate() + 1)
-  when.setHours(Math.floor(next % 24), Math.round((next % 1) * 60), 0, 0)
-  const pad = (n: number) => String(n).padStart(2, "0")
-  return `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}T${pad(when.getHours())}:${pad(when.getMinutes())}`
 }
 
 function formatWhen(iso: string) {
@@ -103,8 +88,6 @@ export function CardsClient({
   const [fileNames, setFileNames] = useState<string[]>([])
   const [previews, setPreviews] = useState<{ name: string; post: string; inviteLinks: string; rawText: string; mediaPath?: string | null; mediaKind?: string | null }[]>([])
   const [target, setTarget] = useState(chats[0] ? `${chats[0].botId}:${chats[0].chatId}` : "")
-  const [startAt, setStartAt] = useState(nextSlotValue)
-  const [interval, setIntervalHours] = useState(6)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -188,8 +171,6 @@ export function CardsClient({
       cards: previews,
       botId,
       chatId,
-      startAt: new Date(startAt).toISOString(),
-      intervalHours: interval,
     })
     setBusy(false)
     if (!res.ok) {
@@ -199,7 +180,9 @@ export function CardsClient({
     setUploaded([])
     setFileNames([])
     setPreviews([])
-    setNotice(`已排入 ${res.queued} 条。发出前还可以改文案。`)
+    const first = res.times?.[0] ? formatWhen(res.times[0]) : ""
+    const last = res.times && res.times.length > 1 ? formatWhen(res.times[res.times.length - 1]) : ""
+    setNotice(last ? `已排入 ${res.queued} 条，从 ${first} 到 ${last}。` : `已排入 ${res.queued} 条${first ? `，${first} 发出` : ""}。`)
     router.refresh()
   }
 
@@ -290,32 +273,8 @@ export function CardsClient({
             )}
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="flex flex-col gap-2">
-              <label className="text-sm font-medium text-foreground" htmlFor="card-start">
-                第一条发出时间
-              </label>
-              <Input id="card-start" type="datetime-local" value={startAt} onChange={(e) => setStartAt(e.target.value)} />
-            </div>
-            <div className="flex flex-col gap-2">
-              <span className="text-sm font-medium text-foreground">间隔</span>
-              <div className="flex flex-wrap gap-2">
-                {INTERVALS.map((hours) => (
-                  <Button
-                    key={hours}
-                    type="button"
-                    size="sm"
-                    variant={interval === hours ? "default" : "secondary"}
-                    onClick={() => setIntervalHours(hours)}
-                  >
-                    {hours} 小时
-                  </Button>
-                ))}
-              </div>
-            </div>
-          </div>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            时间按你电脑的本地时间选，展示按北京时间。默认会落到 12:30、18:30 或 21:30，这是频道打开率较高的三个点。部署后每 30 分钟检查一次到期帖；Hobby 套餐每天只会跑一次。
+            加入排期后，AI 员工会排到每天 12:30、18:30、21:30。今天再上传的一批会接在已经排好的后面，不会挤到同一时间。
           </p>
 
           {error ? <p className="text-sm text-destructive">{error}</p> : null}

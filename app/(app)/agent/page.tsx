@@ -25,7 +25,7 @@ export default async function AgentPage() {
     <div className="flex flex-col gap-6 p-6">
       <PageHeader
         title="AI 员工"
-        description="你上传角色卡文件夹，AI 员工改写成 Telegram 文案，并按排期发出。它不会自己写新帖。"
+        description="你上传角色卡文件夹，AI 员工改写文案，并自动排到每天 12:30、18:30、21:30。"
       />
       <AgentClient
         agent={
