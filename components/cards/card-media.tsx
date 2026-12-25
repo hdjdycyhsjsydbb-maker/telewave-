@@ -3,8 +3,6 @@
 import { useRef, useState } from "react"
 import { upload } from "@vercel/blob/client"
 import { Button } from "@/components/ui/button"
-import { Textarea } from "@/components/ui/textarea"
-import { generateCardImage } from "@/app/actions/cards"
 
 export type CardMediaValue = { path: string; kind: "image" | "video" } | null
 
@@ -18,21 +16,8 @@ export function CardMediaControl({
   onChange: (value: CardMediaValue) => void
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
-  const [prompt, setPrompt] = useState("")
-  const [busy, setBusy] = useState<"generate" | "upload" | null>(null)
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
-  async function generate() {
-    setBusy("generate")
-    setError(null)
-    const res = await generateCardImage(prompt)
-    setBusy(null)
-    if (!res.ok) {
-      setError(res.error)
-      return
-    }
-    onChange({ path: res.path, kind: "image" })
-  }
 
   async function onFile(file: File | undefined) {
     if (!file) return
@@ -41,7 +26,7 @@ export function CardMediaControl({
       setError("只接受图片或视频。")
       return
     }
-    setBusy("upload")
+    setBusy(true)
     setError(null)
     try {
       const blob = await upload(`cards/${Date.now()}-${file.name}`, file, {
@@ -52,7 +37,7 @@ export function CardMediaControl({
     } catch (err) {
       setError(err instanceof Error ? err.message : "上传失败")
     } finally {
-      setBusy(null)
+      setBusy(false)
     }
   }
 
@@ -69,25 +54,14 @@ export function CardMediaControl({
           />
         )
       ) : (
-        <p className="text-xs text-muted-foreground">每条帖子可以带 1 张图或 1 段视频。图片按你写的提示词生成。</p>
+        <p className="text-xs text-muted-foreground">封面来自文件夹里的 cover.jpg。需要换图时，直接上传图片或视频。</p>
       )}
-      <Textarea
-        value={prompt}
-        disabled={disabled || busy !== null}
-        onChange={(e) => setPrompt(e.target.value)}
-        placeholder="写生图提示词"
-        aria-label="生图提示词"
-        className="min-h-20"
-      />
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" variant="secondary" disabled={disabled || busy !== null || !prompt.trim()} onClick={generate}>
-          {busy === "generate" ? "正在生成…" : "用提示词生成图片"}
-        </Button>
-        <Button type="button" size="sm" variant="secondary" disabled={disabled || busy !== null} onClick={() => inputRef.current?.click()}>
-          {busy === "upload" ? "正在上传…" : "上传图片或视频"}
+        <Button type="button" size="sm" variant="secondary" disabled={disabled || busy} onClick={() => inputRef.current?.click()}>
+          {busy ? "正在上传…" : "上传图片或视频"}
         </Button>
         {value ? (
-          <Button type="button" size="sm" variant="secondary" disabled={disabled || busy !== null} onClick={() => onChange(null)}>
+          <Button type="button" size="sm" variant="secondary" disabled={disabled || busy} onClick={() => onChange(null)}>
             移除
           </Button>
         ) : null}
