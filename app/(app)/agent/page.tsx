@@ -25,7 +25,7 @@ export default async function AgentPage() {
     <div className="flex flex-col gap-6 p-6">
       <PageHeader
         title="AI 员工"
-        description="你上传角色卡文件夹，AI 员工改写文案，并把发布时间错开，不再固定在几个整点。"
+        description="你上传角色卡文件夹，AI 员工改写文案，加入排期后每隔 3 小时发一条。"
       />
       <AgentClient
         agent={

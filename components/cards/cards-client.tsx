@@ -274,7 +274,7 @@ export function CardsClient({
           </div>
 
           <p className="text-xs leading-relaxed text-muted-foreground">
-            加入排期后，时间会落在上午 10 点到晚上 10 点之间，每天 2 到 3 条，分钟数每天都不一样。今天再上传的一批会接在已经排好的后面。
+            加入排期后每隔 3 小时发一条。如果前面还有没发完的，新的一批会从最后一条再隔 3 小时开始。
           </p>
 
           {error ? <p className="text-sm text-destructive">{error}</p> : null}

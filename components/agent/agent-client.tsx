@@ -179,7 +179,7 @@ export function AgentClient({
       <TabsContent value="console">
         <div className="flex flex-col gap-3">
           <p className="text-sm leading-relaxed text-muted-foreground text-pretty">
-            你一次性上传很多文件夹，也可以每天再传一批。AI 员工改写文案，并把时间错开排在白天到晚上，新的一批会接在已有排期后面。
+            你一次性上传很多文件夹，也可以每天再传一批。加入排期后每隔 3 小时发一条，新的一批会接在已有排期后面。
           </p>
           <CardsClient chats={cardChats} posts={cardPosts} />
         </div>
