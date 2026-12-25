@@ -4,11 +4,12 @@ import { getAgent, getTargets, getContentStats, getChannelPosts } from "@/app/ac
 import { getDrafts } from "@/app/actions/pipeline"
 import { getBots, getChatsForUser } from "@/app/actions/bots"
 import { getRules } from "@/app/actions/rules"
+import { getCardQueue } from "@/app/actions/cards"
 
 export const dynamic = "force-dynamic"
 
 export default async function AgentPage() {
-  const [agent, targets, drafts, contentStats, bots, chats, rules, posts] = await Promise.all([
+  const [agent, targets, drafts, contentStats, bots, chats, rules, posts, cardQueue] = await Promise.all([
     getAgent(),
     getTargets(),
     getDrafts(),
@@ -17,13 +18,14 @@ export default async function AgentPage() {
     getChatsForUser(),
     getRules(),
     getChannelPosts(),
+    getCardQueue(),
   ])
 
   return (
     <div className="flex flex-col gap-6 p-6">
       <PageHeader
         title="AI 员工"
-        description="给它一个人设，它会自动规划选题、生成文案配图，并发布到你的频道。"
+        description="你上传角色卡文件夹，AI 员工改写文案，加入排期后每隔 3 小时发一条。"
       />
       <AgentClient
         agent={
@@ -82,6 +84,26 @@ export default async function AgentPage() {
         }))}
         bots={bots.map((b) => ({ id: b.id, username: b.username }))}
         chats={chats.map((c) => ({ id: c.id, botId: c.botId, chatId: c.chatId, title: c.title }))}
+        cardChats={chats.map((c) => ({
+          id: c.id,
+          botId: c.botId,
+          chatId: c.chatId,
+          title: c.title,
+          username: c.username,
+        }))}
+        cardPosts={cardQueue.rows.map((row) => ({
+          id: row.id,
+          name: row.name,
+          rawText: row.rawText,
+          content: row.content,
+          inviteLinks: row.inviteLinks,
+          mediaPath: row.mediaPath,
+          mediaKind: row.mediaKind,
+          chatTitle: row.chatTitle,
+          scheduledAt: row.scheduledAt.toISOString(),
+          status: row.status,
+          error: row.error,
+        }))}
         rules={rules.map((r) => ({
           id: r.id,
           botId: r.botId,

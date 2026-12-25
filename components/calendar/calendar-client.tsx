@@ -4,7 +4,7 @@ import { useMemo, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import { PageHeader } from "@/components/dashboard/shell"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Input } from "@/components/ui/input"
 import {
@@ -15,10 +15,12 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import Image from "next/image"
-import { Plus, ChevronLeft, ChevronRight, Clock, Sparkles, Send, Trash2, X, ImageIcon, Loader2, Bot } from "lucide-react"
+import { Plus, ChevronLeft, ChevronRight, Clock, Sparkles, Send, X, ImageIcon, Loader2, Bot } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { createPost, publishNow, deletePost, generateImagesForPost } from "@/app/actions/posts"
+import { deleteCardPost, publishCardNow } from "@/app/actions/cards"
 import { publishDraft, deleteDraft } from "@/app/actions/pipeline"
+import { PostDetail } from "@/components/schedule/post-detail"
 
 export type CalendarChat = {
   id: number
@@ -30,7 +32,7 @@ export type CalendarChat = {
 
 export type CalendarPost = {
   id: number
-  source: "manual" | "ai"
+  source: "manual" | "ai" | "card"
   kind?: string
   chatId: number
   chatTitle: string | null
@@ -92,14 +94,29 @@ function StatusPill({ status }: { status: string }) {
   )
 }
 
-export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts: CalendarPost[] }) {
+function tomorrowNine() {
+  const d = new Date()
+  d.setDate(d.getDate() + 1)
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T09:00`
+}
+
+export function CalendarClient({
+  chats,
+  posts,
+  startTomorrow = false,
+}: {
+  chats: CalendarChat[]
+  posts: CalendarPost[]
+  startTomorrow?: boolean
+}) {
   const router = useRouter()
   const [weekOffset, setWeekOffset] = useState(0)
-  const [composing, setComposing] = useState(false)
+  const [composing, setComposing] = useState(startTomorrow && chats.length > 0)
   const [pending, startTransition] = useTransition()
   const [chatId, setChatId] = useState<string>(chats[0] ? String(chats[0].id) : "")
   const [content, setContent] = useState("")
-  const [when, setWhen] = useState("")
+  const [when, setWhen] = useState(startTomorrow ? tomorrowNine() : "")
   const [error, setError] = useState<string | null>(null)
   const [imageCount, setImageCount] = useState(1)
   const [images, setImages] = useState<string[]>([])
@@ -198,14 +215,24 @@ export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts:
   function doPublish(p: CalendarPost) {
     startTransition(async () => {
       if (p.source === "ai") await publishDraft(p.id)
+      else if (p.source === "card") await publishCardNow(p.id)
       else await publishNow(p.id)
       router.refresh()
     })
   }
   function doDelete(p: CalendarPost) {
+    setError(null)
     startTransition(async () => {
-      if (p.source === "ai") await deleteDraft(p.id)
-      else await deletePost(p.id)
+      const res =
+        p.source === "ai"
+          ? await deleteDraft(p.id)
+          : p.source === "card"
+            ? await deleteCardPost(p.id)
+            : await deletePost(p.id)
+      if (!res.ok) {
+        setError(res.error ?? "删除失败")
+        return
+      }
       router.refresh()
     })
   }
@@ -218,21 +245,34 @@ export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts:
         title="排期日历"
         description="跨频道统一排期，到点由后台定时任务自动发布到 Telegram。"
         actions={
-          <Button className="gap-1.5" onClick={() => setComposing((v) => !v)} disabled={chats.length === 0}>
-            {composing ? <X className="size-4" /> : <Plus className="size-4" />}
-            {composing ? "取消" : "新建排期"}
-          </Button>
+          chats.length === 0 ? (
+            <a href="/channels" className={buttonVariants()}>去绑定频道</a>
+          ) : (
+            <Button
+              className="gap-1.5"
+              onClick={() => {
+                if (composing) {
+                  setComposing(false)
+                  return
+                }
+                setWhen(tomorrowNine())
+                setComposing(true)
+              }}
+            >
+              {composing ? <X className="size-4" /> : <Plus className="size-4" />}
+              {composing ? "取消" : "排明天 9 点发"}
+            </Button>
+          )
         }
       />
 
       {chats.length === 0 ? (
         <Card>
-          <CardContent className="py-8 text-center text-sm text-muted-foreground">
-            还没有绑定频道/群。请先到{" "}
-            <a href="/channels" className="font-medium text-primary hover:underline">
-              频道与群组
-            </a>{" "}
-            连接机器人并绑定，才能创建排期。
+          <CardContent className="flex flex-col items-center gap-3 py-16 text-center">
+            <p className="max-w-md text-sm text-muted-foreground text-pretty">
+              还没有绑定频道。先连接机器人并绑定频道，再排明天 9 点的内容。
+            </p>
+            <a href="/channels" className={buttonVariants()}>去绑定频道</a>
           </CardContent>
         </Card>
       ) : null}
@@ -333,14 +373,14 @@ export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts:
             <div className="flex items-center gap-2">
               <Button onClick={handleCreate} disabled={pending} className="gap-1.5">
                 <Clock className="size-4" />
-                {pending ? "保存中…" : "加入排期"}
+                {pending ? "保存中…" : when.endsWith("T09:00") ? "排明天 9 点发" : "加入排期"}
               </Button>
             </div>
           </CardContent>
         </Card>
       ) : null}
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-4">
+      {chats.length > 0 ? <div className="grid grid-cols-1 gap-6 xl:grid-cols-4">
         <Card className="xl:col-span-3">
           <CardHeader className="flex flex-row items-center justify-between">
             <div className="flex items-center gap-2">
@@ -405,7 +445,14 @@ export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts:
                                 ) : null}
                               </span>
                             </div>
-                            <p className="mt-1 line-clamp-2 text-xs font-medium leading-snug">{p.content}</p>
+                            <PostDetail
+                              title={p.chatTitle ?? "频道"}
+                              time={time || "待定"}
+                              content={p.content}
+                              onDelete={() => doDelete(p)}
+                            >
+                              <span className="mt-1 line-clamp-2 text-xs font-medium leading-snug text-foreground">{p.content}</span>
+                            </PostDetail>
                             {(() => {
                               const n = imageCountOf(p.imageUrls)
                               return n > 0 ? (
@@ -419,7 +466,7 @@ export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts:
                             <div className="mt-1.5 flex items-center justify-between">
                               <StatusPill status={p.status} />
                               {p.status === "scheduled" || p.status === "failed" ? (
-                                <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                                <div className="flex items-center gap-1">
                                   <button
                                     type="button"
                                     aria-label="立即发布"
@@ -430,11 +477,13 @@ export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts:
                                   </button>
                                   <button
                                     type="button"
-                                    aria-label="删除"
-                                    className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-destructive"
-                                    onClick={() => doDelete(p)}
+                                    className="rounded px-1.5 py-0.5 text-[11px] text-destructive hover:bg-secondary"
+                                    onClick={(event) => {
+                                      event.stopPropagation()
+                                      doDelete(p)
+                                    }}
                                   >
-                                    <Trash2 className="size-3" />
+                                    删除
                                   </button>
                                 </div>
                               ) : null}
@@ -476,27 +525,29 @@ export function CalendarClient({ chats, posts }: { chats: CalendarChat[]; posts:
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">总体概况</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3">
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">待发布</span>
-                <span className="font-semibold">{scheduledCount} 条</span>
-              </div>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">已发布</span>
-                <span className="font-semibold">{sentCount} 条</span>
-              </div>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">覆盖频道</span>
-                <span className="font-semibold">{chatCount} 个</span>
-              </div>
-            </CardContent>
-          </Card>
+          {scheduledCount + sentCount === 0 ? null : (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">总体概况</CardTitle>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-3">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-muted-foreground">待发布</span>
+                  <span className="font-semibold">{scheduledCount} 条</span>
+                </div>
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-muted-foreground">已发布</span>
+                  <span className="font-semibold">{sentCount} 条</span>
+                </div>
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-muted-foreground">覆盖频道</span>
+                  <span className="font-semibold">{chatCount} 个</span>
+                </div>
+              </CardContent>
+            </Card>
+          )}
         </div>
-      </div>
+      </div> : null}
     </>
   )
 }

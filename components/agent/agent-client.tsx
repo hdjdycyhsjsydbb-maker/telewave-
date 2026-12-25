@@ -45,6 +45,7 @@ import {
 } from "@/app/actions/agent"
 import { planBatch, generateDraft, publishDraft, deleteDraft, runAgentOnce } from "@/app/actions/pipeline"
 import { AutomationClient } from "@/components/automation/automation-client"
+import { CardsClient } from "@/components/cards/cards-client"
 
 type Agent = {
   id: number
@@ -133,6 +134,8 @@ export function AgentClient({
   chats,
   rules,
   posts,
+  cardChats,
+  cardPosts,
 }: {
   agent: Agent | null
   targets: Target[]
@@ -142,17 +145,27 @@ export function AgentClient({
   chats: ChatOption[]
   rules: RuleRow[]
   posts: ChannelPost[]
+  cardChats: { id: number; botId: number; chatId: number; title: string | null; username: string | null }[]
+  cardPosts: {
+    id: number
+    name: string | null
+    rawText: string
+    content: string | null
+    inviteLinks: string
+    mediaPath: string | null
+    mediaKind: string | null
+    chatTitle: string | null
+    scheduledAt: string
+    status: string
+    error: string | null
+  }[]
 }) {
   const router = useRouter()
-  const [tab, setTab] = useState(agent ? "console" : "setup")
+  const [tab, setTab] = useState("console")
 
   return (
     <Tabs value={tab} onValueChange={setTab} className="gap-6">
       <TabsList>
-        <TabsTrigger value="setup">
-          <Bot className="mr-1.5 size-4" />
-          员工设定
-        </TabsTrigger>
         <TabsTrigger value="console">
           <Zap className="mr-1.5 size-4" />
           工作台
@@ -163,22 +176,13 @@ export function AgentClient({
         </TabsTrigger>
       </TabsList>
 
-      <TabsContent value="setup">
-        <SetupForm
-          agent={agent}
-          targets={targets}
-          contentStats={contentStats}
-          posts={posts}
-          onSaved={() => { setTab("console"); router.refresh() }}
-        />
-      </TabsContent>
-
       <TabsContent value="console">
-        {agent ? (
-          <Console agent={agent} drafts={drafts} />
-        ) : (
-          <EmptyConsole onGoSetup={() => setTab("setup")} />
-        )}
+        <div className="flex flex-col gap-3">
+          <p className="text-sm leading-relaxed text-muted-foreground text-pretty">
+            你一次性上传很多文件夹，也可以每天再传一批。加入排期后每隔 3 小时发一条，新的一批会接在已有排期后面。
+          </p>
+          <CardsClient chats={cardChats} posts={cardPosts} />
+        </div>
       </TabsContent>
 
       <TabsContent value="interact">
@@ -202,7 +206,7 @@ function EmptyConsole({ onGoSetup }: { onGoSetup: () => void }) {
       <div className="flex flex-col gap-1">
         <h3 className="text-lg font-semibold text-foreground">还没有创建 AI 员工</h3>
         <p className="max-w-sm text-sm text-muted-foreground">
-          先给它一个人设与工作规则，它就能自动规划选题、生成文案配图，并发布到你的频道。
+          先设好要发到的频道。之后你上传角色卡文件夹，它负责改文并按时发出，不会自己写新帖。
         </p>
       </div>
       <Button onClick={onGoSetup}>
@@ -747,7 +751,7 @@ function SetupForm({
             />
           </div>
           <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium text-foreground">活跃时段（从）</label>
+            <label className="text-sm font-medium text-foreground">活跃时段（从，北京时间）</label>
             <Input
               type="number"
               min={0}
@@ -794,7 +798,7 @@ function SetupForm({
           <div className="flex flex-col gap-0.5">
             <span className="text-sm font-medium text-foreground">参照频道已有帖子风格</span>
             <span className="text-xs text-muted-foreground text-pretty">
-              开启后，AI 规划选题、写文案和配图时会参考目标频道里的真实帖子（含手动导入的历史帖），让产出更像你原本的风格。
+              开启后，改写角色卡文案时会参考目标频道里的真实帖子，让语气更接近你原来的频道。
             </span>
           </div>
           <Switch checked={useChannelStyle} onCheckedChange={setUseChannelStyle} />
@@ -928,7 +932,7 @@ function Console({ agent, drafts }: { agent: Agent; drafts: Draft[] }) {
             <div className="flex flex-col">
               <span className="text-sm font-medium text-foreground">全自动驾驶</span>
               <span className="text-xs text-muted-foreground">
-                {autopilot ? "自动规划·生成·发布中" : "已暂停，仅手动运行"}
+                {autopilot ? "到点发布已排期的角色卡" : "已暂停，不会自动发出"}
               </span>
             </div>
             <Switch checked={autopilot} onCheckedChange={toggleAuto} disabled={pending} />

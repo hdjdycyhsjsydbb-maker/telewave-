@@ -3,6 +3,7 @@
 import { and, desc, eq, gte, sql } from "drizzle-orm"
 import { db } from "@/lib/db"
 import { chats, posts, events } from "@/lib/db/schema"
+import { getCardQueue } from "@/app/actions/cards"
 import { OWNER_ID } from "@/lib/gate"
 
 const PALETTE = [
@@ -29,12 +30,15 @@ export async function getOverview() {
   const groupCount = chatRows.filter((c) => c.type !== "channel").length
 
   // Upcoming scheduled posts (soonest first).
-  const upcoming = await db
-    .select()
-    .from(posts)
-    .where(and(eq(posts.userId, userId), eq(posts.status, "scheduled")))
-    .orderBy(posts.scheduledAt)
-    .limit(5)
+  const [upcoming, cardQueue] = await Promise.all([
+    db
+      .select()
+      .from(posts)
+      .where(and(eq(posts.userId, userId), eq(posts.status, "scheduled")))
+      .orderBy(posts.scheduledAt)
+      .limit(8),
+    getCardQueue(),
+  ])
 
   // Recently sent posts.
   const recent = await db
@@ -91,12 +95,31 @@ export async function getOverview() {
       members: c.memberCount ?? 0,
       color: PALETTE[i % PALETTE.length],
     })),
-    upcoming: upcoming.map((p) => ({
-      id: p.id,
-      entity: p.chatTitle ?? String(p.chatId),
-      content: p.content,
-      time: p.scheduledAt ? new Date(p.scheduledAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "待定",
-    })),
+    upcoming: [
+      ...upcoming.map((p) => ({
+        id: `post-${p.id}`,
+        source: "post" as const,
+        recordId: p.id,
+        at: p.scheduledAt ? new Date(p.scheduledAt).getTime() : Number.MAX_SAFE_INTEGER,
+        entity: p.chatTitle ?? String(p.chatId),
+        content: p.content,
+        time: p.scheduledAt ? new Date(p.scheduledAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "待定",
+      })),
+      ...cardQueue.rows
+        .filter((p) => p.status === "ready" || p.status === "sending")
+        .map((p) => ({
+          id: `card-${p.id}`,
+          source: "card" as const,
+          recordId: p.id,
+          at: new Date(p.scheduledAt).getTime(),
+          entity: p.chatTitle ?? "频道",
+          content: p.name ? `${p.name} ${p.content ?? ""}`.trim() : p.content ?? "",
+          time: new Date(p.scheduledAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }),
+        })),
+    ]
+      .sort((a, b) => a.at - b.at)
+      .slice(0, 8)
+      .map(({ at: _at, ...item }) => item),
     recent: recent.map((p) => ({
       id: p.id,
       entity: p.chatTitle ?? String(p.chatId),

@@ -1,0 +1,311 @@
+"use server"
+
+import { and, asc, desc, eq, inArray, lte } from "drizzle-orm"
+import { revalidatePath } from "next/cache"
+import { db, pool } from "@/lib/db"
+import { bots, cardPosts, channelPrefs, chats } from "@/lib/db/schema"
+import { OWNER_ID } from "@/lib/gate"
+import { deliverCardPost } from "@/lib/deliver-media"
+import { cardMediaPath, generateCardCover } from "@/lib/card-media"
+import { optimizeImportedCards, optimizePastedCards, type RewrittenCard } from "@/lib/card-copy"
+import { appendBornLine, extractBornAt, parseCardButtons } from "@/lib/card-format"
+
+let ready: Promise<void> | null = null
+
+function ensureTables() {
+  ready ??= pool.query(`
+    CREATE TABLE IF NOT EXISTS card_posts (
+      id serial PRIMARY KEY,
+      "userId" text NOT NULL,
+      name text,
+      "rawText" text NOT NULL,
+      "inviteLinks" text NOT NULL,
+      content text,
+      "botId" integer NOT NULL,
+      "chatId" bigint NOT NULL,
+      "chatTitle" text,
+      "scheduledAt" timestamp NOT NULL,
+      status text NOT NULL DEFAULT 'ready',
+      error text,
+      "messageId" bigint,
+      "sentAt" timestamp,
+      "createdAt" timestamp NOT NULL DEFAULT now()
+    );
+    ALTER TABLE card_posts ADD COLUMN IF NOT EXISTS "mediaPath" text;
+    ALTER TABLE card_posts ADD COLUMN IF NOT EXISTS "mediaKind" text;
+    CREATE TABLE IF NOT EXISTS channel_prefs (
+      "userId" text PRIMARY KEY,
+      "inviteLinks" text,
+      "updatedAt" timestamp NOT NULL DEFAULT now()
+    );
+  `).then(() => undefined)
+  return ready
+}
+
+function getUserId() {
+  return OWNER_ID
+}
+
+function aiError(err: unknown) {
+  const msg = err instanceof Error ? err.message : "优化失败"
+  if (/api key is not valid|invalid_api_key|unauthorized|401/i.test(msg)) {
+    return "密钥无效。请到控制台新建一把密钥，复制只显示一次的全文来替换。不要把密钥发到聊天里。"
+  }
+  return msg
+}
+
+export async function getCardQueue() {
+  await ensureTables()
+  const userId = getUserId()
+  const [rows, prefs] = await Promise.all([
+    db.select().from(cardPosts).where(eq(cardPosts.userId, userId)).orderBy(desc(cardPosts.scheduledAt)).limit(80),
+    db.select().from(channelPrefs).where(eq(channelPrefs.userId, userId)).limit(1),
+  ])
+  return { rows, inviteLinks: prefs[0]?.inviteLinks ?? "" }
+}
+
+export async function previewImportedCards(
+  imported: { name: string; info: string; body: string; cardUrl: string }[],
+) {
+  const cards = imported.filter((card) => card.body.trim() || card.info.trim()).slice(0, 40)
+  if (cards.length === 0) return { ok: false as const, error: "没有读到角色卡。每个文件夹里要有角色卡.html 和信息.json。" }
+  try {
+    const rewritten = await optimizeImportedCards(cards)
+    if (!rewritten.some(Boolean)) return { ok: false as const, error: "这些文件夹没有整理出可发布的角色卡。" }
+    return { ok: true as const, cards: rewritten, skipped: rewritten.filter((card) => !card).length }
+  } catch (err) {
+    return { ok: false as const, error: aiError(err) }
+  }
+}
+
+export async function previewCharacterCards(raw: string) {
+  const source = raw.trim()
+  if (!source) return { ok: false as const, error: "先贴至少一张角色卡。" }
+  try {
+    const cards = await optimizePastedCards(source)
+    if (cards.length === 0) return { ok: false as const, error: "没有整理出可发布的角色卡。请确认原文里有名称、详情和打开链接。" }
+    return { ok: true as const, cards }
+  } catch (err) {
+    return { ok: false as const, error: aiError(err) }
+  }
+}
+
+const THREE_HOURS = 3 * 60 * 60 * 1000
+
+function planCardTimes(count: number, taken: Date[]) {
+  const latest = taken.reduce((max, date) => Math.max(max, date.getTime()), 0)
+  const first = latest > Date.now() ? latest + THREE_HOURS : new Date(Date.now() + 2 * 60 * 1000)
+  return Array.from({ length: count }, (_, index) => new Date(first.getTime() + index * THREE_HOURS))
+}
+
+export async function queuePreparedCards(input: {
+  cards: (RewrittenCard & { mediaPath?: string | null; mediaKind?: string | null })[]
+  botId: number
+  chatId: number
+  startAt?: string
+  intervalHours?: number
+}) {
+  await ensureTables()
+  const userId = getUserId()
+  const cards = input.cards.filter((card) => card.post.trim())
+  if (cards.length === 0) return { ok: false as const, error: "先优化出预览，再加入排期。" }
+
+  const [chat] = await db
+    .select()
+    .from(chats)
+    .where(and(eq(chats.userId, userId), eq(chats.botId, input.botId), eq(chats.chatId, input.chatId)))
+    .limit(1)
+  if (!chat) return { ok: false as const, error: "找不到这个频道，请先到「频道与群组」绑定。" }
+
+  const existing = await db
+    .select({ scheduledAt: cardPosts.scheduledAt })
+    .from(cardPosts)
+    .where(and(eq(cardPosts.userId, userId), inArray(cardPosts.status, ["ready", "sending"])))
+  const slots = planCardTimes(cards.length, existing.map((row) => row.scheduledAt))
+  if (slots.length < cards.length) return { ok: false as const, error: "排期已满，稍后再上传。" }
+
+  await db.insert(cardPosts).values(
+    cards.map((item, i) => ({
+      userId,
+      name: item.name,
+      rawText: item.rawText,
+      inviteLinks: item.inviteLinks,
+      content: item.post,
+      mediaPath: item.mediaPath && cardMediaPath(item.mediaPath) ? item.mediaPath : null,
+      mediaKind: item.mediaKind === "video" ? "video" : item.mediaPath ? "image" : null,
+      botId: chat.botId,
+      chatId: chat.chatId,
+      chatTitle: chat.title,
+      scheduledAt: slots[i],
+      status: "ready" as const,
+    })),
+  )
+
+  revalidatePath("/cards")
+  revalidatePath("/calendar")
+  return { ok: true as const, queued: cards.length, times: slots.map((slot) => slot.toISOString()) }
+}
+
+export async function generateCardImage(prompt: string) {
+  try {
+    const media = await generateCardCover(prompt)
+    return { ok: true as const, ...media }
+  } catch (err) {
+    return { ok: false as const, error: err instanceof Error ? err.message : "生成图片失败" }
+  }
+}
+
+export async function setCardMedia(id: number, path: string | null, kind: string | null) {
+  await ensureTables()
+  const userId = getUserId()
+  const mediaPath = path && cardMediaPath(path) ? path : null
+  const mediaKind = mediaPath ? (kind === "video" ? "video" : "image") : null
+  await db
+    .update(cardPosts)
+    .set({ mediaPath, mediaKind })
+    .where(and(eq(cardPosts.id, id), eq(cardPosts.userId, userId), eq(cardPosts.status, "ready")))
+  revalidatePath("/cards")
+  return { ok: true as const, mediaPath, mediaKind }
+}
+
+export async function updateCardPost(id: number, content: string) {
+  await ensureTables()
+  const userId = getUserId()
+  const text = content.trim()
+  if (!text) return { ok: false as const, error: "帖子不能为空" }
+  await db
+    .update(cardPosts)
+    .set({ content: text, error: null, status: "ready" })
+    .where(and(eq(cardPosts.id, id), eq(cardPosts.userId, userId), eq(cardPosts.status, "ready")))
+  revalidatePath("/cards")
+  return { ok: true as const }
+}
+
+export async function deleteCardPost(id: number) {
+  if (!Number.isInteger(id) || id <= 0) return { ok: false as const, error: "找不到这条排期。" }
+  await ensureTables()
+  const userId = getUserId()
+  const deleted = await db
+    .delete(cardPosts)
+    .where(and(eq(cardPosts.id, id), eq(cardPosts.userId, userId)))
+    .returning({ id: cardPosts.id })
+  if (deleted.length === 0) return { ok: false as const, error: "没找到这条排期，可能已经删过了。" }
+  revalidatePath("/")
+  revalidatePath("/calendar")
+  revalidatePath("/agent")
+  revalidatePath("/cards")
+  return { ok: true as const }
+}
+
+export async function rewriteCardPost(id: number) {
+  await ensureTables()
+  const userId = getUserId()
+  const [row] = await db
+    .select()
+    .from(cardPosts)
+    .where(and(eq(cardPosts.id, id), eq(cardPosts.userId, userId)))
+    .limit(1)
+  if (!row) return { ok: false as const, error: "找不到这条排期" }
+  if (row.status === "sent" || row.status === "sending") return { ok: false as const, error: "这条已经在发或发过了" }
+
+  try {
+    const [next] = await optimizePastedCards(row.rawText)
+    if (!next?.post) return { ok: false as const, error: "这张卡不适合发布，或改写失败" }
+    await db
+      .update(cardPosts)
+      .set({ name: next.name, content: next.post, inviteLinks: next.inviteLinks, status: "ready", error: null })
+      .where(eq(cardPosts.id, id))
+    revalidatePath("/cards")
+    return { ok: true as const, content: next.post, name: next.name }
+  } catch (err) {
+    return { ok: false as const, error: aiError(err) }
+  }
+}
+
+async function deliverCard(row: typeof cardPosts.$inferSelect) {
+  const [bot] = await db
+    .select()
+    .from(bots)
+    .where(and(eq(bots.id, row.botId), eq(bots.userId, row.userId)))
+    .limit(1)
+  if (!bot) {
+    await db.update(cardPosts).set({ status: "failed", error: "找不到对应机器人" }).where(eq(cardPosts.id, row.id))
+    return { ok: false as const, error: "找不到对应机器人" }
+  }
+
+  let content = row.content
+  if (!content) {
+    const [next] = await optimizePastedCards(row.rawText)
+    if (!next?.post) {
+      await db.update(cardPosts).set({ status: "failed", error: "发布前改写失败" }).where(eq(cardPosts.id, row.id))
+      return { ok: false as const, error: "发布前改写失败" }
+    }
+    content = next.post
+    await db
+      .update(cardPosts)
+      .set({ content, name: next.name, inviteLinks: next.inviteLinks })
+      .where(eq(cardPosts.id, row.id))
+    row.inviteLinks = next.inviteLinks
+  }
+
+  content = appendBornLine(content, extractBornAt(`${content}\n${row.rawText}`))
+  const res = await deliverCardPost(bot.token, row.chatId, content, row.mediaPath, row.mediaKind, parseCardButtons(row.inviteLinks))
+  if (!res.ok) {
+    await db.update(cardPosts).set({ status: "failed", error: res.error }).where(eq(cardPosts.id, row.id))
+    return { ok: false as const, error: res.error }
+  }
+  await db
+    .update(cardPosts)
+    .set({ status: "sent", sentAt: new Date(), messageId: res.result.message_id, error: null })
+    .where(eq(cardPosts.id, row.id))
+  return { ok: true as const }
+}
+
+export async function publishCardNow(id: number) {
+  await ensureTables()
+  const userId = getUserId()
+  const [row] = await db
+    .select()
+    .from(cardPosts)
+    .where(and(eq(cardPosts.id, id), eq(cardPosts.userId, userId)))
+    .limit(1)
+  if (!row) return { ok: false as const, error: "找不到这条排期" }
+  if (row.status === "sent") return { ok: false as const, error: "已经发过了" }
+  const claimed = await db
+    .update(cardPosts)
+    .set({ status: "sending", error: null })
+    .where(and(eq(cardPosts.id, id), eq(cardPosts.userId, userId), inArray(cardPosts.status, ["ready", "failed"])))
+    .returning()
+  if (claimed.length === 0) return { ok: false as const, error: "这条正在发送" }
+  const res = await deliverCard(claimed[0])
+  revalidatePath("/cards")
+  return res
+}
+
+export async function publishDueCards() {
+  await ensureTables()
+  const due = await db
+    .select()
+    .from(cardPosts)
+    .where(and(eq(cardPosts.status, "ready"), lte(cardPosts.scheduledAt, new Date())))
+    .orderBy(asc(cardPosts.scheduledAt))
+    .limit(20)
+
+  let sent = 0
+  for (const row of due) {
+    const claimed = await db
+      .update(cardPosts)
+      .set({ status: "sending" })
+      .where(and(eq(cardPosts.id, row.id), eq(cardPosts.status, "ready")))
+      .returning()
+    if (claimed.length === 0) continue
+    try {
+      const res = await deliverCard(claimed[0])
+      if (res.ok) sent++
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "发送失败"
+      await db.update(cardPosts).set({ status: "failed", error: msg }).where(eq(cardPosts.id, row.id))
+    }
+  }
+  return { processed: due.length, sent }
+}

@@ -9,6 +9,7 @@ import { hasAtlasKey } from "@/lib/ai"
 import { get } from "@vercel/blob"
 import { planTopics, generateCaption, generatePostImages, type AgentContext } from "@/lib/generate"
 import { sendMessage, sendPhotoBytes, sendMediaGroupBytes } from "@/lib/telegram"
+import { shanghaiHour, shanghaiParts, shanghaiWallTime } from "@/lib/shanghai"
 
 /** Parse the stored newline-separated promo links into a clean list. */
 function parsePromoLinks(raw: string | null): string[] {
@@ -72,7 +73,7 @@ async function log(userId: string, kind: string, detail: string) {
 /**
  * Build future publish times, spreading `count` posts across upcoming days at
  * `postsPerDay` evenly-spaced slots inside the agent's active window. Times are
- * in server (UTC) hours, consistent with runAgentOnce's active-window check.
+ * in Asia/Shanghai hours, matching the active-window check below.
  */
 function planSchedule(
   count: number,
@@ -83,23 +84,19 @@ function planSchedule(
 ): Date[] {
   const perDay = Math.max(1, postsPerDay)
   const span = activeTo > activeFrom ? activeTo - activeFrom : 24 - activeFrom + activeTo
-  // Evenly spaced hours within the window (excluding the exact edges).
   const hours: number[] = []
   for (let i = 0; i < perDay; i++) {
     const frac = (i + 1) / (perDay + 1)
     hours.push((activeFrom + frac * span) % 24)
   }
+  const start = shanghaiParts(after)
   const out: Date[] = []
   let dayOffset = 0
   while (out.length < count && dayOffset < 120) {
-    const base = new Date(after)
-    base.setHours(0, 0, 0, 0)
-    base.setDate(base.getDate() + dayOffset)
+    const day = new Date(Date.UTC(start.year, start.month - 1, start.day + dayOffset))
     for (const h of hours) {
-      const slot = new Date(base)
-      const hh = Math.floor(h)
-      slot.setHours(hh, Math.round((h - hh) * 60), 0, 0)
-      if (slot.getTime() <= after.getTime()) continue // skip past/duplicate slots
+      const slot = shanghaiWallTime(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), h)
+      if (slot.getTime() <= after.getTime()) continue
       out.push(slot)
       if (out.length >= count) break
     }
@@ -296,72 +293,21 @@ export async function publishDraft(draftId: number) {
 }
 
 /**
- * One autopilot cycle: ensure there are planned drafts, generate the next
- * pending one, and (if autopilot) publish ready drafts. Designed to be called
- * repeatedly by cron. Does a bounded amount of work per call to stay fast.
+ * Autopilot check-in. Publishing is handled by the character-card queue.
+ * This does not plan or write new posts.
  */
 export async function runAgentOnce(force = false) {
   const userId = await getUserId()
   const agent = (await db.select().from(agents).where(eq(agents.userId, userId)).limit(1))[0]
   if (!agent) return { ok: false as const, error: "没有 AI 员工" }
   if (!force && !agent.autopilot) return { ok: true as const, skipped: "自动驾驶已关闭" }
-  if (!hasAtlasKey()) return { ok: false as const, error: "AI 未配置" }
 
-  // Respect active hours (server hour, best-effort).
-  const hour = new Date().getHours()
+  // Active hours are Beijing time, not the server clock.
+  const hour = shanghaiHour()
   const inWindow = agent.activeFrom <= agent.activeTo
     ? hour >= agent.activeFrom && hour < agent.activeTo
     : hour >= agent.activeFrom || hour < agent.activeTo
   if (!force && !inWindow) return { ok: true as const, skipped: "不在活跃时段" }
-
-  // 1) Ensure a backlog of planned drafts exists.
-  const pending = await db
-    .select()
-    .from(drafts)
-    .where(and(eq(drafts.userId, userId), inArray(drafts.status, ["planned", "ready"])))
-  if (pending.length === 0) {
-    const planned = await planBatch(agent.postsPerDay)
-    if (!planned.ok) return planned
-  }
-
-  // 2) Publish everything that is now due (scheduledAt <= now). Generate content
-  //    on demand if a due draft hasn't been generated yet. Autopilot only.
-  if (agent.autopilot || force) {
-    const due = await db
-      .select()
-      .from(drafts)
-      .where(
-        and(
-          eq(drafts.userId, userId),
-          isNotNull(drafts.scheduledAt),
-          lte(drafts.scheduledAt, new Date()),
-          inArray(drafts.status, ["planned", "ready", "generating"]),
-        ),
-      )
-      .orderBy(asc(drafts.scheduledAt))
-      .limit(25)
-    for (const d of due) {
-      if (d.status !== "ready") {
-        const gen = await generateDraft(d.id)
-        if (!gen.ok) continue
-      }
-      await publishDraft(d.id)
-    }
-  }
-
-  // 3) Pre-generate the next upcoming planned draft so its content is ready
-  //    ahead of its scheduled slot (also nice for manual review).
-  const next = (
-    await db
-      .select()
-      .from(drafts)
-      .where(and(eq(drafts.userId, userId), eq(drafts.status, "planned")))
-      .orderBy(asc(drafts.scheduledAt))
-      .limit(1)
-  )[0]
-  if (next) {
-    await generateDraft(next.id)
-  }
 
   await db.update(agents).set({ lastRunAt: new Date() }).where(eq(agents.id, agent.id))
   revalidatePath("/agent")
