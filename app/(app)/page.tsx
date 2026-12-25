@@ -4,6 +4,7 @@ import { EntityAvatar, TypeBadge, BarChart } from "@/components/dashboard/widget
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { buttonVariants } from "@/components/ui/button"
 import { getOverview } from "@/app/actions/overview"
+import { PostDetail } from "@/components/schedule/post-detail"
 import { getSetup } from "@/app/actions/setup"
 import { Eye, ArrowUpRight, Radio, Send, Zap, Users, Check } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -171,12 +172,14 @@ export default async function OverviewPage() {
                   </div>
                 ) : (
                   data.upcoming.map((p) => (
-                    <div key={p.id} className="flex flex-col gap-2 border-b border-border pb-4 last:border-0 last:pb-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-medium">{p.entity}</span>
-                        <span className="shrink-0 text-xs text-muted-foreground">{p.time}</span>
-                      </div>
-                      <p className="line-clamp-2 text-pretty text-sm text-muted-foreground">{p.content}</p>
+                    <div key={p.id} className="border-b border-border pb-4 last:border-0 last:pb-0">
+                      <PostDetail title={p.entity} time={p.time} content={p.content}>
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-medium text-foreground">{p.entity}</span>
+                          <span className="shrink-0 text-xs text-muted-foreground">{p.time}</span>
+                        </span>
+                        <span className="mt-2 line-clamp-2 text-pretty text-sm text-muted-foreground">{p.content}</span>
+                      </PostDetail>
                     </div>
                   ))
                 )}

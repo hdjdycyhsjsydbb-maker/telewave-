@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils"
 import { createPost, publishNow, deletePost, generateImagesForPost } from "@/app/actions/posts"
 import { deleteCardPost, publishCardNow } from "@/app/actions/cards"
 import { publishDraft, deleteDraft } from "@/app/actions/pipeline"
+import { PostDetail } from "@/components/schedule/post-detail"
 
 export type CalendarChat = {
   id: number
@@ -436,7 +437,9 @@ export function CalendarClient({
                                 ) : null}
                               </span>
                             </div>
-                            <p className="mt-1 line-clamp-2 text-xs font-medium leading-snug">{p.content}</p>
+                            <PostDetail title={p.chatTitle ?? "频道"} time={time || "待定"} content={p.content}>
+                              <span className="mt-1 line-clamp-2 text-xs font-medium leading-snug text-foreground">{p.content}</span>
+                            </PostDetail>
                             {(() => {
                               const n = imageCountOf(p.imageUrls)
                               return n > 0 ? (
