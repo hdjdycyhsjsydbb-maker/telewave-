@@ -9,7 +9,11 @@ const COOKIE_NAME = "tw_access"
 const MAX_AGE = 60 * 60 * 24 * 7
 
 function accessPassword() {
-  return process.env.ACCESS_PASSWORD ?? ""
+  const raw = (process.env.ACCESS_PASSWORD ?? "").trim()
+  const first = raw[0]
+  const last = raw[raw.length - 1]
+  if ((first === "\"" || first === "'") && first === last) return raw.slice(1, -1).trim()
+  return raw
 }
 
 function sessionToken(password: string) {
