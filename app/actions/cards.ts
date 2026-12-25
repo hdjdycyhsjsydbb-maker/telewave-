@@ -90,19 +90,44 @@ export async function previewCharacterCards(raw: string) {
   }
 }
 
-const PEAKS = [
-  { hour: 12, minute: 30 },
-  { hour: 18, minute: 30 },
-  { hour: 21, minute: 30 },
-]
-
 function shanghaiSlot(year: number, month: number, day: number, hour: number, minute: number) {
   return new Date(Date.UTC(year, month - 1, day, hour - 8, minute, 0, 0))
 }
 
+function mix(value: number) {
+  let x = value | 0
+  x = Math.imul(x ^ (x >>> 16), 0x7feb352d)
+  x = Math.imul(x ^ (x >>> 15), 0x846ca68b)
+  return (x ^ (x >>> 16)) >>> 0
+}
+
+function daySlots(year: number, month: number, day: number, taken: number[]) {
+  const seed = mix(year * 10000 + month * 100 + day)
+  const count = 2 + (seed % 2)
+  const slots: Date[] = []
+  let previous = 9 * 60
+  for (let i = 0; i < count; i += 1) {
+    const room = 22 * 60 + 15 - previous
+    const share = Math.floor(room / (count - i))
+    const jitter = mix(seed + i * 97) % Math.max(20, Math.floor(share * 0.45))
+    let minutes = previous + 150 + jitter
+    if (minutes % 30 === 0) minutes += 6 + (mix(seed + i) % 17)
+    minutes = Math.min(22 * 60 + 15, Math.max(10 * 60 + 8, minutes))
+    let when = shanghaiSlot(year, month, day, Math.floor(minutes / 60), minutes % 60)
+    const crowded = taken.some((time) => Math.abs(time - when.getTime()) < 80 * 60 * 1000)
+    if (crowded) when = new Date(when.getTime() + (17 + (mix(seed + i) % 23)) * 60 * 1000)
+    if (when.getTime() <= Date.now() + 30 * 60 * 1000) continue
+    if (taken.some((time) => Math.abs(time - when.getTime()) < 70 * 60 * 1000)) continue
+    slots.push(when)
+    taken.push(when.getTime())
+    previous = minutes
+  }
+  return slots
+}
+
 function planCardTimes(count: number, taken: Date[]) {
-  const blocked = new Set(taken.map((date) => date.getTime()))
-  const latest = taken.reduce((max, date) => Math.max(max, date.getTime()), Date.now())
+  const blocked = taken.map((date) => date.getTime())
+  const latest = blocked.reduce((max, time) => Math.max(max, time), Date.now())
   const start = new Intl.DateTimeFormat("en-US", {
     timeZone: "Asia/Shanghai",
     year: "numeric",
@@ -116,11 +141,9 @@ function planCardTimes(count: number, taken: Date[]) {
   const slots: Date[] = []
   for (let offset = 0; slots.length < count && offset < 400; offset += 1) {
     const cursor = new Date(Date.UTC(year, month - 1, day + offset))
-    for (const peak of PEAKS) {
-      const when = shanghaiSlot(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, cursor.getUTCDate(), peak.hour, peak.minute)
-      if (when.getTime() <= latest + 20 * 60 * 1000 || blocked.has(when.getTime())) continue
+    for (const when of daySlots(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, cursor.getUTCDate(), blocked)) {
+      if (when.getTime() <= latest + 70 * 60 * 1000) continue
       slots.push(when)
-      blocked.add(when.getTime())
       if (slots.length >= count) break
     }
   }
