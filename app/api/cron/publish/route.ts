@@ -29,7 +29,7 @@ async function handle(req: Request) {
   const posts = await sendDuePosts()
   // 2) Send prepared character-card posts that are due.
   const cards = await publishDueCards()
-  // 3) Run one autopilot cycle for the AI employee (plans, generates, publishes).
+  // 3) Mark the AI employee as having checked in. It does not write new posts.
   const agent = await runAgentOnce()
 
   return Response.json({ ok: true, posts, cards, agent, at: new Date().toISOString() })

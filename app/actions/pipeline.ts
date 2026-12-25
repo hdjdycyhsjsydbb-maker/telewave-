@@ -293,16 +293,14 @@ export async function publishDraft(draftId: number) {
 }
 
 /**
- * One autopilot cycle: ensure there are planned drafts, generate the next
- * pending one, and (if autopilot) publish ready drafts. Designed to be called
- * repeatedly by cron. Does a bounded amount of work per call to stay fast.
+ * Autopilot check-in. Publishing is handled by the character-card queue.
+ * This does not plan or write new posts.
  */
 export async function runAgentOnce(force = false) {
   const userId = await getUserId()
   const agent = (await db.select().from(agents).where(eq(agents.userId, userId)).limit(1))[0]
   if (!agent) return { ok: false as const, error: "没有 AI 员工" }
   if (!force && !agent.autopilot) return { ok: true as const, skipped: "自动驾驶已关闭" }
-  if (!hasAtlasKey()) return { ok: false as const, error: "AI 未配置" }
 
   // Active hours are Beijing time, not the server clock.
   const hour = shanghaiHour()
@@ -310,55 +308,6 @@ export async function runAgentOnce(force = false) {
     ? hour >= agent.activeFrom && hour < agent.activeTo
     : hour >= agent.activeFrom || hour < agent.activeTo
   if (!force && !inWindow) return { ok: true as const, skipped: "不在活跃时段" }
-
-  // 1) Ensure a backlog of planned drafts exists.
-  const pending = await db
-    .select()
-    .from(drafts)
-    .where(and(eq(drafts.userId, userId), inArray(drafts.status, ["planned", "ready"])))
-  if (pending.length === 0) {
-    const planned = await planBatch(agent.postsPerDay)
-    if (!planned.ok) return planned
-  }
-
-  // 2) Publish everything that is now due (scheduledAt <= now). Generate content
-  //    on demand if a due draft hasn't been generated yet. Autopilot only.
-  if (agent.autopilot || force) {
-    const due = await db
-      .select()
-      .from(drafts)
-      .where(
-        and(
-          eq(drafts.userId, userId),
-          isNotNull(drafts.scheduledAt),
-          lte(drafts.scheduledAt, new Date()),
-          inArray(drafts.status, ["planned", "ready", "generating"]),
-        ),
-      )
-      .orderBy(asc(drafts.scheduledAt))
-      .limit(25)
-    for (const d of due) {
-      if (d.status !== "ready") {
-        const gen = await generateDraft(d.id)
-        if (!gen.ok) continue
-      }
-      await publishDraft(d.id)
-    }
-  }
-
-  // 3) Pre-generate the next upcoming planned draft so its content is ready
-  //    ahead of its scheduled slot (also nice for manual review).
-  const next = (
-    await db
-      .select()
-      .from(drafts)
-      .where(and(eq(drafts.userId, userId), eq(drafts.status, "planned")))
-      .orderBy(asc(drafts.scheduledAt))
-      .limit(1)
-  )[0]
-  if (next) {
-    await generateDraft(next.id)
-  }
 
   await db.update(agents).set({ lastRunAt: new Date() }).where(eq(agents.id, agent.id))
   revalidatePath("/agent")

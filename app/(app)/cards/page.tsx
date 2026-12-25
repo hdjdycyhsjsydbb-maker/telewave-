@@ -12,7 +12,7 @@ export default async function CardsPage() {
     <>
       <PageHeader
         title="角色卡排期"
-        description="一次导入很多个角色卡文件夹。系统读取角色卡.html、信息.json 和 cover.jpg，改写后按时间排期发出。"
+        description="这是 AI 员工的发布台。你上传角色卡文件夹，它改写文案，再按时间发出。"
       />
       <CardsClient
         chats={chats.map((chat) => ({
