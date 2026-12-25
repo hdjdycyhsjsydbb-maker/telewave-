@@ -7,7 +7,7 @@ import { bots, cardPosts, channelPrefs, chats } from "@/lib/db/schema"
 import { OWNER_ID } from "@/lib/gate"
 import { deliverCardPost } from "@/lib/deliver-media"
 import { cardMediaPath, generateCardCover } from "@/lib/card-media"
-import { optimizePastedCards, type RewrittenCard } from "@/lib/card-copy"
+import { optimizeImportedCards, optimizePastedCards, type RewrittenCard } from "@/lib/card-copy"
 import { parseCardButtons } from "@/lib/card-format"
 
 let ready: Promise<void> | null = null
@@ -62,6 +62,20 @@ export async function getCardQueue() {
     db.select().from(channelPrefs).where(eq(channelPrefs.userId, userId)).limit(1),
   ])
   return { rows, inviteLinks: prefs[0]?.inviteLinks ?? "" }
+}
+
+export async function previewImportedCards(
+  imported: { name: string; info: string; body: string; cardUrl: string }[],
+) {
+  const cards = imported.filter((card) => card.body.trim() || card.info.trim()).slice(0, 40)
+  if (cards.length === 0) return { ok: false as const, error: "没有读到角色卡。每个文件夹里要有角色卡.html 和信息.json。" }
+  try {
+    const rewritten = await optimizeImportedCards(cards)
+    if (!rewritten.some(Boolean)) return { ok: false as const, error: "这些文件夹没有整理出可发布的角色卡。" }
+    return { ok: true as const, cards: rewritten, skipped: rewritten.filter((card) => !card).length }
+  } catch (err) {
+    return { ok: false as const, error: aiError(err) }
+  }
 }
 
 export async function previewCharacterCards(raw: string) {

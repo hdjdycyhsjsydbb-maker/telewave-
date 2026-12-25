@@ -61,28 +61,74 @@ ${packed}
   const rows = Array.isArray(parsed) ? parsed : []
 
   return cards.slice(0, 30).flatMap((sourceCard, i) => {
-    const row = rows[i] as Draft | undefined
-    const name = textOf(row?.name)
-    const detail = textOf(row?.detail)
-    const cardUrl = textOf(row?.cardUrl) || lastCardUrl(sourceCard)
-    if (!row || !name || !detail) return []
-    const params = Array.isArray(row.params)
-      ? row.params.flatMap((param) => {
-          if (!param || typeof param !== "object") return []
-          const label = textOf((param as { label?: unknown }).label)
-          const value = textOf((param as { value?: unknown }).value)
-          return label && value ? [{ label, value }] : []
-        })
-      : []
-    const tags = Array.isArray(row.tags) ? row.tags.map(textOf).filter(Boolean) : []
-    const buttons = cardJumpButtons(cardUrl)
-    return [
-      {
-        name,
-        post: formatCardPost({ name, heat: textOf(row.heat), detail, params, tags }),
-        inviteLinks: serializeCardButtons(buttons),
-        rawText: sourceCard,
-      },
-    ]
+    const next = cardFromDraft(rows[i] as Draft | undefined, sourceCard)
+    return next ? [next] : []
   })
 }
+
+function cardFromDraft(row: Draft | undefined, sourceCard: string, fallbackUrl = ""): RewrittenCard | null {
+  const name = textOf(row?.name)
+  const detail = textOf(row?.detail)
+  const cardUrl = textOf(row?.cardUrl) || fallbackUrl || lastCardUrl(sourceCard)
+  if (!row || !name || !detail) return null
+  const params = Array.isArray(row.params)
+    ? row.params.flatMap((param) => {
+        if (!param || typeof param !== "object") return []
+        const label = textOf((param as { label?: unknown }).label)
+        const value = textOf((param as { value?: unknown }).value)
+        return label && value ? [{ label, value }] : []
+      })
+    : []
+  const tags = Array.isArray(row.tags) ? row.tags.map(textOf).filter(Boolean) : []
+  return {
+    name,
+    post: formatCardPost({ name, heat: textOf(row.heat), detail, params, tags }),
+    inviteLinks: serializeCardButtons(cardJumpButtons(cardUrl)),
+    rawText: sourceCard,
+  }
+}
+
+export async function optimizeImportedCards(
+  imported: { name: string; info: string; body: string; cardUrl: string }[],
+): Promise<(RewrittenCard | null)[]> {
+  if (!hasUncensoredKey()) throw new Error("AI 未配置：缺少 UNCENSOREDLLM_API_KEY。到控制台复制密钥后填到环境变量。")
+  const ready: (RewrittenCard | null)[] = []
+  for (let start = 0; start < imported.length; start += 4) {
+    const chunk = imported.slice(start, start + 4)
+    const packed = chunk
+      .map(
+        (card, i) =>
+          `【卡片 ${i + 1}】\n文件夹：${card.name}\n已知链接：${card.cardUrl || "无"}\n信息.json：\n${card.info.slice(0, 4000)}\n角色卡.html：\n${card.body.slice(0, 7000)}`,
+      )
+      .join("\n\n")
+    const { text } = await generateText({
+      model: uncensored(CARD_MODEL),
+      prompt: `下面是 ${chunk.length} 个角色卡文件夹。每个文件夹有信息.json 和角色卡.html。请逐张整理成可发布字段，顺序和数量不要变。不要改写成广告，不要缩短详情，也不要扩写原文没有的情节。
+
+${packed}
+
+每张卡返回：
+- name：角色卡名称。优先用信息.json 里的名称，不要加 #。
+- heat：热度，只保留数字和单位。没有就留空。
+- detail：用角色卡.html 和信息.json 里的介绍整理成正文。可以多段。不要加「详情」这两个字，不要把参数、标签、链接写进来。
+- params：有名字的参数，例如平均消耗、平均轮数、深度游玩、固定设定、世界书、更新于、首次发布于。没有就留空数组。
+- tags：原文标签，不要加 #。
+- cardUrl：打开这张卡的链接。优先用已知链接，一个字不改。没有就留空。
+- source：这张卡对应的原文摘要。
+
+硬性要求：
+- 启动风月AI 的链接不要写进任何字段。
+- 如果某张卡涉及未成年人，这张卡的 name、detail、cardUrl 全部留空。
+- 返回 ${chunk.length} 张，顺序一致。
+- 只返回 JSON 数组。不要解释。`,
+    })
+    const rows = extractJson<unknown[]>(text)
+    chunk.forEach((card, i) => {
+      const source = [card.info, card.body].filter(Boolean).join("\n\n")
+      ready.push(cardFromDraft((Array.isArray(rows) ? rows[i] : undefined) as Draft | undefined, source, card.cardUrl))
+    })
+  }
+  return ready
+}
+
+

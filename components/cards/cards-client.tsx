@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -8,9 +8,11 @@ import { Textarea } from "@/components/ui/textarea"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { deleteCardPost, previewCharacterCards, publishCardNow, queuePreparedCards, rewriteCardPost, setCardMedia, updateCardPost } from "@/app/actions/cards"
+import { upload } from "@vercel/blob/client"
+import { deleteCardPost, previewImportedCards, publishCardNow, queuePreparedCards, rewriteCardPost, setCardMedia, updateCardPost } from "@/app/actions/cards"
+import { readCardFolders } from "@/components/cards/import-folders"
 import { CardMediaControl } from "@/components/cards/card-media"
-import { parseCardButtons, splitCardsByClosingLink, TAVERN_URL } from "@/lib/card-format"
+import { parseCardButtons, TAVERN_URL } from "@/lib/card-format"
 
 type ChatOption = {
   id: number
@@ -96,7 +98,8 @@ export function CardsClient({
   posts: CardPost[]
 }) {
   const router = useRouter()
-  const [raw, setRaw] = useState("")
+  const folderRef = useRef<HTMLInputElement>(null)
+  const [found, setFound] = useState(0)
   const [previews, setPreviews] = useState<{ name: string; post: string; inviteLinks: string; rawText: string; mediaPath?: string | null; mediaKind?: string | null }[]>([])
   const [target, setTarget] = useState(chats[0] ? `${chats[0].botId}:${chats[0].chatId}` : "")
   const [startAt, setStartAt] = useState(nextSlotValue)
@@ -106,20 +109,39 @@ export function CardsClient({
   const [notice, setNotice] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<number, string>>({})
 
-  const count = useMemo(() => splitCardsByClosingLink(raw).length, [raw])
-
-  async function handlePreview() {
+  async function handleImport(list: FileList | null) {
+    if (!list || list.length === 0) return
     setBusy(true)
     setError(null)
     setNotice(null)
-    const res = await previewCharacterCards(raw)
+    const imported = await readCardFolders(list)
+    setFound(imported.length)
+    if (imported.length === 0) {
+      setBusy(false)
+      setError("没有读到角色卡文件夹。每个文件夹里要有角色卡.html、信息.json，封面用 cover.jpg。")
+      return
+    }
+    const media = await Promise.all(
+      imported.map(async (card) => {
+        if (!card.cover) return null
+        const blob = await upload(`cards/${Date.now()}-${card.cover.name}`, card.cover, {
+          access: "private",
+          handleUploadUrl: "/api/cards/upload",
+        })
+        return blob.pathname
+      }),
+    )
+    const res = await previewImportedCards(imported.map(({ name, info, body, cardUrl }) => ({ name, info, body, cardUrl })))
     setBusy(false)
     if (!res.ok) {
       setError(res.error)
       return
     }
-    setPreviews(res.cards)
-    setNotice(`已优化 ${res.cards.length} 张。看完预览，再点加入排期。`)
+    const ready = res.cards.flatMap((card, index) =>
+      card ? [{ ...card, mediaPath: media[index] ?? null, mediaKind: media[index] ? ("image" as const) : null }] : [],
+    )
+    setPreviews(ready)
+    setNotice(`已读入 ${imported.length} 个文件夹，整理出 ${ready.length} 条。确认后加入排期。`)
   }
 
   async function handleQueue() {
@@ -129,7 +151,7 @@ export function CardsClient({
       return
     }
     if (previews.length === 0) {
-      setError("先优化预览，确认文案后再加入排期。")
+      setError("先导入角色卡文件夹，确认文案后再加入排期。")
       return
     }
     setBusy(true)
@@ -147,7 +169,7 @@ export function CardsClient({
       setError(res.error)
       return
     }
-    setRaw("")
+    setFound(0)
     setPreviews([])
     setNotice(`已排入 ${res.queued} 条。发出前还可以改文案。`)
     router.refresh()
@@ -169,7 +191,7 @@ export function CardsClient({
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <p className="text-sm leading-relaxed text-muted-foreground text-pretty">
-            一次可以贴很多张。每张卡以它自己的打开链接结束，不用再加分隔线。先点优化预览，确认后再加入排期。打开卡片用每张卡结尾的链接。启动风月AI 固定为 {TAVERN_URL}。
+            一次选很多个角色卡文件夹。每个文件夹里是角色卡.html、信息.json 和 cover.jpg。导入后按文件夹内容改写，封面跟着帖子一起发。启动风月AI 固定为 {TAVERN_URL}。
           </p>
 
           {chats.length === 0 ? (
@@ -201,18 +223,22 @@ export function CardsClient({
           )}
 
           <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium text-foreground" htmlFor="card-raw">
-              角色卡原文{count > 0 ? ` · ${count} 张` : ""}
-            </label>
-            <Textarea
-              id="card-raw"
-              value={raw}
-              placeholder={"角色卡名称\n123.4 万 热度\n\n详情\n\n平均消耗 1,200\n标签\nhttps://打开这张卡的链接"}
+            <span className="text-sm font-medium text-foreground">角色卡文件夹{found > 0 ? ` · ${found} 个` : ""}</span>
+            <Button type="button" variant="secondary" disabled={busy} onClick={() => folderRef.current?.click()}>
+              {busy ? "正在读取并改写…" : "选择文件夹"}
+            </Button>
+            <input
+              ref={folderRef}
+              type="file"
+              multiple
+              className="sr-only"
+              aria-label="选择包含角色卡文件夹的目录"
+              {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
               onChange={(e) => {
-                setRaw(e.target.value)
-                setPreviews([])
+                const list = e.target.files
+                e.target.value = ""
+                void handleImport(list)
               }}
-              className="min-h-56"
             />
           </div>
 
@@ -248,10 +274,7 @@ export function CardsClient({
           {notice ? <p className="text-sm text-foreground">{notice}</p> : null}
 
           <div className="flex flex-wrap gap-2">
-            <Button type="button" disabled={busy || !raw.trim()} onClick={handlePreview}>
-              {busy ? "正在优化…" : "优化预览"}
-            </Button>
-            <Button type="button" variant="secondary" disabled={busy || chats.length === 0 || previews.length === 0} onClick={handleQueue}>
+            <Button type="button" disabled={busy || chats.length === 0 || previews.length === 0} onClick={handleQueue}>
               加入排期
             </Button>
           </div>

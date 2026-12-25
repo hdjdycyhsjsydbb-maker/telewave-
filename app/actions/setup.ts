@@ -31,7 +31,7 @@ export async function getSetup(): Promise<SetupStatus> {
     hasChat,
     hasPost,
     ready,
-    nextHref: "/calendar?when=tomorrow",
-    nextLabel: "排明天 9 点发",
+    nextHref: "/cards",
+    nextLabel: "导入角色卡",
   }
 }
