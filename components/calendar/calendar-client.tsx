@@ -15,7 +15,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import Image from "next/image"
-import { Plus, ChevronLeft, ChevronRight, Clock, Sparkles, Send, Trash2, X, ImageIcon, Loader2, Bot } from "lucide-react"
+import { Plus, ChevronLeft, ChevronRight, Clock, Sparkles, Send, X, ImageIcon, Loader2, Bot } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { createPost, publishNow, deletePost, generateImagesForPost } from "@/app/actions/posts"
 import { deleteCardPost, publishCardNow } from "@/app/actions/cards"
@@ -221,10 +221,18 @@ export function CalendarClient({
     })
   }
   function doDelete(p: CalendarPost) {
+    setError(null)
     startTransition(async () => {
-      if (p.source === "ai") await deleteDraft(p.id)
-      else if (p.source === "card") await deleteCardPost(p.id)
-      else await deletePost(p.id)
+      const res =
+        p.source === "ai"
+          ? await deleteDraft(p.id)
+          : p.source === "card"
+            ? await deleteCardPost(p.id)
+            : await deletePost(p.id)
+      if (!res.ok) {
+        setError(res.error ?? "删除失败")
+        return
+      }
       router.refresh()
     })
   }
@@ -437,7 +445,12 @@ export function CalendarClient({
                                 ) : null}
                               </span>
                             </div>
-                            <PostDetail title={p.chatTitle ?? "频道"} time={time || "待定"} content={p.content}>
+                            <PostDetail
+                              title={p.chatTitle ?? "频道"}
+                              time={time || "待定"}
+                              content={p.content}
+                              onDelete={() => doDelete(p)}
+                            >
                               <span className="mt-1 line-clamp-2 text-xs font-medium leading-snug text-foreground">{p.content}</span>
                             </PostDetail>
                             {(() => {
@@ -453,7 +466,7 @@ export function CalendarClient({
                             <div className="mt-1.5 flex items-center justify-between">
                               <StatusPill status={p.status} />
                               {p.status === "scheduled" || p.status === "failed" ? (
-                                <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                                <div className="flex items-center gap-1">
                                   <button
                                     type="button"
                                     aria-label="立即发布"
@@ -464,11 +477,13 @@ export function CalendarClient({
                                   </button>
                                   <button
                                     type="button"
-                                    aria-label="删除"
-                                    className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-destructive"
-                                    onClick={() => doDelete(p)}
+                                    className="rounded px-1.5 py-0.5 text-[11px] text-destructive hover:bg-secondary"
+                                    onClick={(event) => {
+                                      event.stopPropagation()
+                                      doDelete(p)
+                                    }}
                                   >
-                                    <Trash2 className="size-3" />
+                                    删除
                                   </button>
                                 </div>
                               ) : null}

@@ -182,9 +182,17 @@ export async function updateCardPost(id: number, content: string) {
 }
 
 export async function deleteCardPost(id: number) {
+  if (!Number.isInteger(id) || id <= 0) return { ok: false as const, error: "找不到这条排期。" }
   await ensureTables()
   const userId = getUserId()
-  await db.delete(cardPosts).where(and(eq(cardPosts.id, id), eq(cardPosts.userId, userId)))
+  const deleted = await db
+    .delete(cardPosts)
+    .where(and(eq(cardPosts.id, id), eq(cardPosts.userId, userId)))
+    .returning({ id: cardPosts.id })
+  if (deleted.length === 0) return { ok: false as const, error: "没找到这条排期，可能已经删过了。" }
+  revalidatePath("/")
+  revalidatePath("/calendar")
+  revalidatePath("/agent")
   revalidatePath("/cards")
   return { ok: true as const }
 }

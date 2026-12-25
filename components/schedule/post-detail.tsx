@@ -6,11 +6,13 @@ export function PostDetail({
   title,
   time,
   content,
+  onDelete,
   children,
 }: {
   title: string
   time: string
   content: string
+  onDelete?: () => void
   children: React.ReactNode
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
@@ -38,13 +40,27 @@ export function PostDetail({
               <p className="text-base font-semibold text-foreground">{title}</p>
               <p className="mt-1 text-sm text-muted-foreground">发布时间：{time}</p>
             </div>
-            <button
-              type="button"
-              className="rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground"
-              onClick={() => dialogRef.current?.close()}
-            >
-              关闭
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              {onDelete ? (
+                <button
+                  type="button"
+                  className="rounded-md px-2 py-1 text-sm text-destructive hover:bg-secondary"
+                  onClick={() => {
+                    dialogRef.current?.close()
+                    onDelete()
+                  }}
+                >
+                  删除
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground"
+                onClick={() => dialogRef.current?.close()}
+              >
+                关闭
+              </button>
+            </div>
           </div>
           <p className="max-h-[60vh] overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed text-foreground">{content}</p>
         </div>

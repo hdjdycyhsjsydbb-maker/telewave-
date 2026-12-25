@@ -98,6 +98,8 @@ export async function getOverview() {
     upcoming: [
       ...upcoming.map((p) => ({
         id: `post-${p.id}`,
+        source: "post" as const,
+        recordId: p.id,
         at: p.scheduledAt ? new Date(p.scheduledAt).getTime() : Number.MAX_SAFE_INTEGER,
         entity: p.chatTitle ?? String(p.chatId),
         content: p.content,
@@ -107,6 +109,8 @@ export async function getOverview() {
         .filter((p) => p.status === "ready" || p.status === "sending")
         .map((p) => ({
           id: `card-${p.id}`,
+          source: "card" as const,
+          recordId: p.id,
           at: new Date(p.scheduledAt).getTime(),
           entity: p.chatTitle ?? "频道",
           content: p.name ? `${p.name} ${p.content ?? ""}`.trim() : p.content ?? "",

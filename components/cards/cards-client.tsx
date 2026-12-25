@@ -102,6 +102,7 @@ export function CardsClient({
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<number, string>>({})
+  const [removed, setRemoved] = useState<number[]>([])
 
   function filePathName(file: File) {
     return (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name
@@ -337,7 +338,7 @@ export function CardsClient({
             <CardContent className="py-10 text-sm text-muted-foreground">还没有排期。贴入角色卡后，改好的帖子会出现在这里，发出前可以改。</CardContent>
           </Card>
         ) : (
-          posts.map((post) => {
+          posts.filter((post) => !removed.includes(post.id)).map((post) => {
             const value = drafts[post.id] ?? post.content ?? ""
             const locked = post.status === "sent" || post.status === "sending"
             return (
@@ -407,7 +408,13 @@ export function CardsClient({
                         现在发布
                       </Button>
                       <Button type="button" size="sm" variant="ghost" onClick={async () => {
-                        await deleteCardPost(post.id)
+                        const res = await deleteCardPost(post.id)
+                        if (!res.ok) {
+                          setError(res.error ?? "删除失败")
+                          return
+                        }
+                        setRemoved((current) => [...current, post.id])
+                        setError(null)
                         router.refresh()
                       }}>
                         删除
