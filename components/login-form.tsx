@@ -28,7 +28,7 @@ export function LoginForm() {
           </div>
           <h1 className="text-2xl font-semibold text-foreground">TeleWave 运营台</h1>
           <p className="mt-2 text-pretty text-sm text-muted-foreground">
-            这是私人工作台，请输入访问密码进入
+            这是私人工作台，只有知道访问密码的人能进入
           </p>
         </div>
 
